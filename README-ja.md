@@ -2,10 +2,11 @@
 
 Discordサーバーの参加申請（Apply to Join）をセルフボットで自動管理するための非公式Node.jsライブラリです。
 
-> [!Warning]  
+> [!Warning]
+>   
 > このライブラリはDiscordの非公開APIとユーザートークン（セルフボット）を使用します。アカウント凍結のリスクがあるため、自己責任でご利用ください。
 
-[English README](README.md)
+[English](README.md) | **日本語**
 
 ## インストール
 
@@ -41,6 +42,7 @@ client.connect();
 ```
 
 CommonJS:
+
 ```js
 const { JoinRequestsClient } = require('discord-join-requests');
 ```
@@ -57,14 +59,16 @@ const { JoinRequestsClient } = require('discord-join-requests');
 
 公式のDiscordクライアントはRESTとGatewayの両方でv9を使っているため、既定値はv9のままにしています。ユーザートークンでのv10の動作はまだ検証していません。RESTとGatewayを別々に切り替えられるので、失敗したときにどちらが原因かを切り分けられます。
 
----
+***
 
 ### イベント
 
 #### `client.on('ready', () => void)`
+
 WebSocket（Gateway）への接続・識別が完了したときに発火します。
 
 #### `client.on('joinRequest', (payload) => void)`
+
 ユーザーが参加申請を送信したとき（`GUILD_JOIN_REQUEST_CREATE`）に発火します。
 
 **`payload` の構造**
@@ -76,22 +80,27 @@ WebSocket（Gateway）への接続・識別が完了したときに発火しま�
 | `request` | `JoinRequest` | 申請の詳細（下記参照） |
 
 #### `client.on('disconnect', (code, reason) => void)`
+
 WebSocket接続が切断されたときに発火します。
 
 #### `client.on('error', (error) => void)`
+
 WebSocketまたは接続エラーが発生したときに発火します。
 
----
+***
 
 ### メソッド
 
 #### `client.connect()`
+
 Discord Gatewayに接続し、イベントの受信を開始します。
 
 #### `client.destroy()`
+
 Gatewayから切断し、すべてのリソースを解放します。
 
 #### `client.approve(guildId, userId)`
+
 ユーザーの参加申請を承認します。
 
 ```ts
@@ -99,6 +108,7 @@ await client.approve('GUILD_ID', 'USER_ID');
 ```
 
 #### `client.reject(guildId, userId, reason?)`
+
 ユーザーの参加申請を拒否します。`reason`（拒否理由）は省略可で最大160文字。
 
 ```ts
@@ -106,6 +116,7 @@ await client.reject('GUILD_ID', 'USER_ID', '条件を満たしていません。
 ```
 
 #### `client.getJoinRequests(guildId, options?)`
+
 サーバーの参加申請一覧を取得します。
 
 ```ts
@@ -118,6 +129,7 @@ const { guild_join_requests } = await client.getJoinRequests('GUILD_ID', {
 ```
 
 #### `client.getMemberVerification(guildId)`
+
 サーバーの参加申請フォームの質問一覧を取得します。
 
 ```ts
@@ -125,7 +137,7 @@ const form = await client.getMemberVerification('GUILD_ID');
 console.log(form.form_fields);
 ```
 
----
+***
 
 ## 型定義
 
@@ -172,7 +184,7 @@ console.log(form.form_fields);
 | `description` | `string?` | 質問の説明文 |
 | `placeholder` | `string?` | プレースホルダーテキスト |
 
----
+***
 
 ## エラーハンドリング
 

@@ -1,0 +1,18 @@
+import { defineConfig } from 'kiritan';
+
+export default defineConfig({
+  locales: { default: 'en', list: ['en', 'ja'] },
+  sources: [
+    {
+      glob: 'base/README.base.md',
+      strategy: 'inline',
+      naming: { outputs: { en: 'README.md', ja: 'README-ja.md' } },
+    },
+    {
+      glob: 'base/app/README.base.md',
+      strategy: 'inline',
+      naming: { outputs: { en: 'app/README.md', ja: 'app/README-ja.md' } },
+    },
+  ],
+  markdown: { alertBlankLineSpaces: 3 },
+});

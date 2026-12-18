@@ -19,3 +19,7 @@ node_modules/
 
 # project docs not meant for npm consumers
 CLAUDE.md
+
+# kiritan doc sources (README*.md are generated from these)
+base/
+*.kiritanconfig

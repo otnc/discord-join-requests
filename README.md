@@ -2,10 +2,11 @@
 
 Unofficial Node.js library for automating Discord server join requests (Apply to Join) via self-bot.
 
-> [!Warning]  
+> [!Warning]
+>   
 > This library uses Discord's private API and a user token (self-bot). Use at your own risk — account suspension may occur.
 
-[日本語版はこちら](README-ja.md)
+**English** | [日本語](README-ja.md)
 
 ## Installation
 
@@ -41,6 +42,7 @@ client.connect();
 ```
 
 CommonJS:
+
 ```js
 const { JoinRequestsClient } = require('discord-join-requests');
 ```
@@ -57,14 +59,16 @@ const { JoinRequestsClient } = require('discord-join-requests');
 
 The official Discord client uses v9 for both REST and Gateway, so v9 stays the default. v10 has not been tested with user tokens yet. The two options are separate so you can switch only REST or only Gateway and tell which one fails.
 
----
+***
 
 ### Events
 
 #### `client.on('ready', () => void)`
+
 Fired when the WebSocket connection to the Gateway is established and identified.
 
 #### `client.on('joinRequest', (payload) => void)`
+
 Fired when a user submits a join request (`GUILD_JOIN_REQUEST_CREATE`).
 
 **`payload`**
@@ -76,22 +80,27 @@ Fired when a user submits a join request (`GUILD_JOIN_REQUEST_CREATE`).
 | `request` | `JoinRequest` | Full request object (see below) |
 
 #### `client.on('disconnect', (code, reason) => void)`
+
 Fired when the WebSocket disconnects.
 
 #### `client.on('error', (error) => void)`
+
 Fired on WebSocket or connection errors.
 
----
+***
 
 ### Methods
 
 #### `client.connect()`
+
 Connect to the Discord Gateway and start listening for events.
 
 #### `client.destroy()`
+
 Disconnect from the Gateway and clean up all resources.
 
 #### `client.approve(guildId, userId)`
+
 Approve a user's join request.
 
 ```ts
@@ -99,6 +108,7 @@ await client.approve('GUILD_ID', 'USER_ID');
 ```
 
 #### `client.reject(guildId, userId, reason?)`
+
 Reject a user's join request. `reason` is optional and must be ≤ 160 characters.
 
 ```ts
@@ -106,6 +116,7 @@ await client.reject('GUILD_ID', 'USER_ID', 'Does not meet requirements.');
 ```
 
 #### `client.getJoinRequests(guildId, options?)`
+
 Fetch a list of join requests for a guild.
 
 ```ts
@@ -118,6 +129,7 @@ const { guild_join_requests } = await client.getJoinRequests('GUILD_ID', {
 ```
 
 #### `client.getMemberVerification(guildId)`
+
 Fetch the join-request form questions for a guild.
 
 ```ts
@@ -125,7 +137,7 @@ const form = await client.getMemberVerification('GUILD_ID');
 console.log(form.form_fields);
 ```
 
----
+***
 
 ## Types
 
@@ -172,7 +184,7 @@ console.log(form.form_fields);
 | `description` | `string?` | Question description |
 | `placeholder` | `string?` | Placeholder text |
 
----
+***
 
 ## Error Handling
 

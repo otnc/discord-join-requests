@@ -4,7 +4,7 @@
 [`discord.js-selfbot-youtsuho-v13`](https://www.npmjs.com/package/discord.js-selfbot-youtsuho-v13)
 を組み合わせた、実際に動作する参加申請自動管理サンプルです。
 
-[English](README.md)
+[English](README.md) | **日本語**
 
 ## アーキテクチャ
 

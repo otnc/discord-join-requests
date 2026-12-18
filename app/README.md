@@ -4,7 +4,7 @@ A working example that combines `discord-join-requests` with
 [`discord.js-selfbot-youtsuho-v13`](https://www.npmjs.com/package/discord.js-selfbot-youtsuho-v13)
 to auto-manage Discord server join requests.
 
-[日本語版はこちら](README-ja.md)
+**English** | [日本語](README-ja.md)
 
 ## Architecture
 
@@ -20,7 +20,7 @@ Both clients use the same user token and run independently side-by-side.
 
 1. Listens for new join requests in a specific guild (`GUILD_ID`)
 2. Saves the raw gateway payload to `app/requests/{REQUEST_ID}.json`
-3. Posts a formatted notification (applicant info + Q&A) to `CHANNEL_ID`
+3. Posts a formatted notification (applicant info + Q\&A) to `CHANNEL_ID`
 4. When a moderator replies to the notification with `y` / `yes` → **approve**
 5. When a moderator replies with `n` / `no` → **reject**
 
