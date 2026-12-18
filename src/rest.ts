@@ -1,5 +1,6 @@
 import {
   ApproveRejectOptions,
+  DiscordApiVersion,
   DiscordMessage,
   DiscordUser,
   GetRequestsOptions,
@@ -9,7 +10,10 @@ import {
   SendMessageOptions,
 } from './types.js';
 
-const BASE_URL = 'https://discord.com/api/v9';
+export interface RestClientOptions {
+  /** REST API version (default: 9). */
+  apiVersion?: DiscordApiVersion;
+}
 
 export interface RestRequestOptions {
   /** Automatically wait and retry on 429 (default: true) */
@@ -20,8 +24,10 @@ export interface RestRequestOptions {
 
 export class DiscordRestClient {
   private readonly headers: Record<string, string>;
+  readonly baseUrl: string;
 
-  constructor(token: string) {
+  constructor(token: string, options: RestClientOptions = {}) {
+    this.baseUrl = `https://discord.com/api/v${options.apiVersion ?? 9}`;
     // X-Super-Properties: base64-encoded client info required by some Discord endpoints
     const superProperties = Buffer.from(
       JSON.stringify({
@@ -65,7 +71,7 @@ export class DiscordRestClient {
   ): Promise<T> {
     const { retryRateLimit = true, maxRateLimitRetries = 3 } = options;
 
-    let url = `${BASE_URL}${path}`;
+    let url = `${this.baseUrl}${path}`;
     if (query && Object.keys(query).length > 0) {
       url += `?${new URLSearchParams(query).toString()}`;
     }
