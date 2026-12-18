@@ -1,4 +1,5 @@
 import { DiscordAPIError, RateLimitError } from './errors.js';
+import { ClientIdentity } from './identity.js';
 import type {
   APIActionJoinRequestBody,
   APIJoinRequest,
@@ -8,29 +9,6 @@ import type {
 } from './types.js';
 import type { JoinRequestStatus } from './constants.js';
 
-const BROWSER_USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-
-// Some user-only endpoints reject requests without the client info the official client sends.
-const SUPER_PROPERTIES = Buffer.from(
-  JSON.stringify({
-    os: 'Windows',
-    browser: 'Chrome',
-    device: '',
-    system_locale: 'en-US',
-    browser_user_agent: BROWSER_USER_AGENT,
-    browser_version: '131.0.0.0',
-    os_version: '10',
-    referrer: '',
-    referring_domain: '',
-    referrer_current: '',
-    referring_domain_current: '',
-    release_channel: 'stable',
-    client_build_number: 349522,
-    client_event_source: null,
-  }),
-).toString('base64');
-
 export interface RestOptions {
   /** User token. Can also be set later with {@link DiscordRestClient.setToken}. */
   token?: string;
@@ -38,6 +16,11 @@ export interface RestOptions {
   apiVersion?: DiscordApiVersion;
   /** Retries for 429 and 5xx responses before throwing (default: 3). */
   retries?: number;
+  /**
+   * Client description for the `User-Agent` and `X-Super-Properties` headers.
+   * Pass the client's identity so REST and the Gateway describe the same client.
+   */
+  identity?: ClientIdentity;
 }
 
 export interface RequestOptions {
@@ -67,6 +50,7 @@ export interface JoinRequestListQuery {
  */
 export class DiscordRestClient {
   readonly baseUrl: string;
+  readonly identity: ClientIdentity;
   private readonly retries: number;
   private token: string | null;
 
@@ -74,6 +58,7 @@ export class DiscordRestClient {
     this.baseUrl = `https://discord.com/api/v${options.apiVersion ?? 9}`;
     this.retries = options.retries ?? 3;
     this.token = options.token ?? null;
+    this.identity = options.identity ?? new ClientIdentity();
   }
 
   setToken(token: string): this {
@@ -104,11 +89,12 @@ export class DiscordRestClient {
       ),
     ).toString();
     const url = `${this.baseUrl}${path}${search ? `?${search}` : ''}`;
+    const { userAgent, superProperties } = await this.identity.get();
     const headers = {
       Authorization: this.token,
       'Content-Type': 'application/json',
-      'User-Agent': BROWSER_USER_AGENT,
-      'X-Super-Properties': SUPER_PROPERTIES,
+      'User-Agent': userAgent,
+      'X-Super-Properties': superProperties,
     };
 
     for (let attempt = 0; ; attempt++) {

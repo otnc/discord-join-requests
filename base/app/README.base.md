@@ -26,11 +26,12 @@ to auto-manage Discord server join requests.
 
 | Concern | Library used |
 |---|---|
-| Detecting new join requests (`GUILD_JOIN_REQUEST_CREATE`) | `discord-join-requests` |
+| The Gateway connection (one session) and subscribing to the guild | `discord.js-selfbot-youtsuho-v13` |
+| Turning `GUILD_JOIN_REQUEST_*` events into `JoinRequest` objects (`handleDispatch`) | `discord-join-requests` |
 | Approving / rejecting requests (REST) | `discord-join-requests` |
 | Posting messages, fetching channels/users, detecting replies | `discord.js-selfbot-youtsuho-v13` |
 
-Both clients use the same user token and run independently side-by-side.
+Only the selfbot connects to the Gateway. Its `raw` events are passed to `client.handleDispatch()`, so the account has one session. `discord-join-requests` only makes REST calls, and it sends the selfbot's client properties (`properties` option) so both libraries describe the same client.
 
 ## What it does
 
@@ -125,7 +126,7 @@ Each `app/requests/{REQUEST_ID}.json` looks like:
 - Selfbots violate Discord's Terms of Service — use at your own risk.
 - State is persisted across restarts by scanning the JSON files at startup.
 - If the notification message is deleted, the y/n reply flow stops working for that request. Fall back to calling `client.joinRequests.approve()` / `client.joinRequests.reject()` manually.
-- The sample opens two gateway connections (one per library). Discord allows multiple simultaneous sessions per user.
+- The sample opens a single Gateway connection. Running a second session on the same token with a different client identity has been followed by Discord invalidating the token (see issue #8).
 
 :::
 
@@ -135,11 +136,12 @@ Each `app/requests/{REQUEST_ID}.json` looks like:
 
 | 役割 | 使用ライブラリ |
 |---|---|
-| 参加申請の検知（`GUILD_JOIN_REQUEST_CREATE`） | `discord-join-requests` |
+| Gatewayへの接続(1セッション)とサーバーの購読 | `discord.js-selfbot-youtsuho-v13` |
+| `GUILD_JOIN_REQUEST_*` イベントを `JoinRequest` に変換(`handleDispatch`) | `discord-join-requests` |
 | 承認・拒否（REST） | `discord-join-requests` |
 | メッセージ投稿・チャンネル/ユーザー取得・リプライ検知 | `discord.js-selfbot-youtsuho-v13` |
 
-両クライアントとも同じユーザートークンを使い、独立並行で動作します。
+Gatewayに接続するのはselfbotだけです。selfbotの `raw` イベントを `client.handleDispatch()` に渡すので、アカウントのセッションは1つになります。`discord-join-requests` はRESTだけを使い、selfbotと同じクライアント情報(`properties` オプション)を送るので、2つのライブラリが別のクライアントを名乗ることはありません。
 
 ## やること
 
@@ -234,6 +236,6 @@ app/
 - セルフボットはDiscordの利用規約に抵触します。自己責任でご利用ください。
 - 再起動時はJSONファイルを読み込んで状態を復元します。
 - 通知メッセージが削除されると、その申請は y/n リプライでは操作できなくなります(その場合は `client.joinRequests.approve()` / `client.joinRequests.reject()` を手動で呼んでください)。
-- サンプルはライブラリごとに1本ずつ、合計2本のGateway接続を開きます。Discordは同一ユーザーの複数同時セッションを許容しています。
+- サンプルが開くGateway接続は1本です。同じトークンで名乗りの違うセッションをもう1つ開いたところ、Discordにトークンを無効化されたことがあります(issue #8)。
 
 :::

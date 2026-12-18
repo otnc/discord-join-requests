@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
 import { GatewayError } from './errors.js';
+import { ClientIdentity, type ClientProperties } from './identity.js';
 import type { APIUser, DiscordApiVersion } from './types.js';
 
 const DEFAULT_GATEWAY_URL = 'wss://gateway.discord.gg';
@@ -41,6 +42,8 @@ export interface GatewayReadyData {
 export interface GatewayOptions {
   /** Gateway version (default: 9). */
   gatewayVersion?: DiscordApiVersion;
+  /** Client description for IDENTIFY and the handshake `User-Agent`. */
+  identity?: ClientIdentity;
 }
 
 export interface GatewayEvents {
@@ -61,6 +64,8 @@ export interface GatewayEvents {
  */
 export class DiscordGateway extends EventEmitter<GatewayEvents> {
   private readonly query: string;
+  private readonly identity: ClientIdentity;
+  private properties: ClientProperties | null = null;
   private token: string | null = null;
   private ws: WebSocket | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
@@ -76,6 +81,7 @@ export class DiscordGateway extends EventEmitter<GatewayEvents> {
   constructor(options: GatewayOptions = {}) {
     super();
     this.query = `/?v=${options.gatewayVersion ?? 9}&encoding=json`;
+    this.identity = options.identity ?? new ClientIdentity();
   }
 
   connect(token: string): void {
@@ -111,9 +117,18 @@ export class DiscordGateway extends EventEmitter<GatewayEvents> {
   }
 
   private openSocket(): void {
+    // The identity never rejects; it falls back to bundled values.
+    void this.identity.get().then(({ properties, userAgent }) => {
+      if (this.destroyed || this.ws) return;
+      this.properties = properties;
+      this.createSocket(userAgent);
+    });
+  }
+
+  private createSocket(userAgent: string): void {
     const url = `${this.resumeUrl ?? DEFAULT_GATEWAY_URL}${this.query}`;
     this.emit('debug', `Connecting to ${url}`);
-    const ws = new WebSocket(url);
+    const ws = new WebSocket(url, { headers: { 'User-Agent': userAgent } });
     this.ws = ws;
 
     ws.on('message', (data) => {
@@ -215,21 +230,13 @@ export class DiscordGateway extends EventEmitter<GatewayEvents> {
 
   private identify(): void {
     // A user-token IDENTIFY has no `intents` (bot-only); it mirrors the official client.
+    // `properties` is the same object REST sends as X-Super-Properties.
     this.send({
       op: GatewayOpCode.IDENTIFY,
       d: {
         token: this.token,
         capabilities: 30717,
-        properties: {
-          os: 'Windows',
-          browser: 'Chrome',
-          device: '',
-          system_locale: 'en-US',
-          browser_user_agent:
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-          browser_version: '131.0.0.0',
-          os_version: '10',
-        },
+        properties: this.properties,
         presence: { status: 'online', since: 0, activities: [], afk: false },
         compress: false,
         client_state: {

@@ -24,6 +24,19 @@ export type {
 } from './gateway.js';
 export { DiscordAPIError, GatewayError, RateLimitError } from './errors.js';
 export {
+  ClientIdentity,
+  FALLBACK_CHROME_MAJOR_VERSION,
+  FALLBACK_CLIENT_BUILD_NUMBER,
+  buildClientProperties,
+  fetchChromeMajorVersion,
+  fetchClientBuildNumber,
+} from './identity.js';
+export type {
+  ClientIdentityOptions,
+  ClientProperties,
+  ResolvedIdentity,
+} from './identity.js';
+export {
   DiscordErrorCode,
   FormFieldType,
   JoinRequestStatus,

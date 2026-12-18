@@ -10,11 +10,12 @@ to auto-manage Discord server join requests.
 
 | Concern | Library used |
 |---|---|
-| Detecting new join requests (`GUILD_JOIN_REQUEST_CREATE`) | `discord-join-requests` |
+| The Gateway connection (one session) and subscribing to the guild | `discord.js-selfbot-youtsuho-v13` |
+| Turning `GUILD_JOIN_REQUEST_*` events into `JoinRequest` objects (`handleDispatch`) | `discord-join-requests` |
 | Approving / rejecting requests (REST) | `discord-join-requests` |
 | Posting messages, fetching channels/users, detecting replies | `discord.js-selfbot-youtsuho-v13` |
 
-Both clients use the same user token and run independently side-by-side.
+Only the selfbot connects to the Gateway. Its `raw` events are passed to `client.handleDispatch()`, so the account has one session. `discord-join-requests` only makes REST calls, and it sends the selfbot's client properties (`properties` option) so both libraries describe the same client.
 
 ## What it does
 
@@ -109,4 +110,4 @@ Each `app/requests/{REQUEST_ID}.json` looks like:
 - Selfbots violate Discord's Terms of Service — use at your own risk.
 - State is persisted across restarts by scanning the JSON files at startup.
 - If the notification message is deleted, the y/n reply flow stops working for that request. Fall back to calling `client.joinRequests.approve()` / `client.joinRequests.reject()` manually.
-- The sample opens two gateway connections (one per library). Discord allows multiple simultaneous sessions per user.
+- The sample opens a single Gateway connection. Running a second session on the same token with a different client identity has been followed by Discord invalidating the token (see issue #8).

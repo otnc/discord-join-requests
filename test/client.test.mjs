@@ -49,6 +49,25 @@ describe('JoinRequestsClient', () => {
     assert.equal(received[0].responses[0].answer, 'b');
   });
 
+  it('handleDispatch() feeds events from another connection without a Gateway', () => {
+    const client = new JoinRequestsClient();
+    const received = [];
+    client.on('joinRequestUpdate', (request) => received.push(request));
+    client.handleDispatch('GUILD_JOIN_REQUEST_UPDATE', {
+      guild_id: 'g1',
+      status: 'APPROVED',
+      request: {
+        id: 'r1',
+        user_id: 'u1',
+        guild_id: 'g1',
+        created_at: '2026-01-02T03:04:05.000Z',
+      },
+    });
+    assert.equal(received.length, 1);
+    assert.equal(received[0].status, 'APPROVED');
+    assert.equal(client.isReady(), false);
+  });
+
   it('turns GUILD_JOIN_REQUEST_DELETE into camelCase ids', () => {
     const { client, gateway } = createClient();
     const received = [];

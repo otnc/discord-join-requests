@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { GatewayError } from './errors.js';
 import { DiscordGateway, type GatewayReadyData } from './gateway.js';
+import { ClientIdentity, type ClientProperties } from './identity.js';
 import { JoinRequestManager } from './managers/JoinRequestManager.js';
 import { DiscordRestClient } from './rest.js';
 import { JoinRequest } from './structures/JoinRequest.js';
@@ -29,6 +30,18 @@ export interface ClientOptions {
   gatewayVersion?: DiscordApiVersion;
   /** Retries for REST 429 and 5xx responses (default: 3). */
   restRetries?: number;
+  /**
+   * Client description merged over the defaults, sent as the IDENTIFY `properties`
+   * and the REST `X-Super-Properties` header; `browser_user_agent` is also the
+   * `User-Agent`. When another client uses the same token, pass the values it sends.
+   */
+  properties?: Partial<ClientProperties>;
+  /**
+   * Look up the current Discord build number and Chrome version before the first
+   * request, refreshed every 30 minutes (default: true). Fields set in
+   * `properties` are not looked up. On failure the bundled values are used.
+   */
+  lookupClientInfo?: boolean;
 }
 
 /** Identifies a join request that was withdrawn or removed. */
@@ -73,6 +86,8 @@ export interface ClientEvents {
  */
 export class JoinRequestsClient extends EventEmitter<ClientEvents> {
   readonly rest: DiscordRestClient;
+  /** The client description shared by REST and the Gateway. */
+  readonly identity: ClientIdentity;
   readonly joinRequests: JoinRequestManager;
   /** The logged-in account. `null` until `ready`. */
   user: User | null = null;
@@ -83,12 +98,19 @@ export class JoinRequestsClient extends EventEmitter<ClientEvents> {
   constructor(options: ClientOptions = {}) {
     // A rejected async listener (e.g. a failed `await request.approve()`) becomes an 'error' event.
     super({ captureRejections: true });
+    this.identity = new ClientIdentity({
+      properties: options.properties,
+      lookup: options.lookupClientInfo,
+    });
+    this.identity.on('debug', (message) => this.emit('debug', message));
     this.rest = new DiscordRestClient({
       apiVersion: options.apiVersion,
       retries: options.restRetries,
+      identity: this.identity,
     });
     this.gateway = new DiscordGateway({
       gatewayVersion: options.gatewayVersion,
+      identity: this.identity,
     });
     this.joinRequests = new JoinRequestManager(this);
     for (const guildId of options.guilds ?? []) {
@@ -187,7 +209,19 @@ export class JoinRequestsClient extends EventEmitter<ClientEvents> {
     }
   }
 
-  private handleDispatch(event: string, data: unknown): void {
+  /**
+   * Feeds a Gateway dispatch from a connection you already have, so join-request
+   * events work without opening a second session with `login()`. Emits `raw`
+   * and, for GUILD_JOIN_REQUEST_*, the matching `joinRequest*` event.
+   *
+   * @example
+   * ```ts
+   * const client = new JoinRequestsClient();
+   * client.rest.setToken(token); // REST only, no second Gateway session
+   * selfbot.on('raw', (packet) => client.handleDispatch(packet.t, packet.d));
+   * ```
+   */
+  handleDispatch(event: string, data: unknown): void {
     this.emit('raw', event, data);
     switch (event) {
       case 'GUILD_JOIN_REQUEST_CREATE':

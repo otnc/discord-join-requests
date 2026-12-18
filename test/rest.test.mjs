@@ -12,10 +12,19 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-/** Replaces fetch with one that answers each call from `responses` in order. */
+/**
+ * Replaces fetch with one that answers each Discord API call from `responses`
+ * in order. The client identity lookups get fixed answers and are not recorded.
+ */
 const stubFetch = (responses) => {
   const calls = [];
   globalThis.fetch = async (url, init) => {
+    if (String(url) === 'https://discord.com/login') {
+      return new Response('{"BUILD_NUMBER":"123456"}');
+    }
+    if (String(url).startsWith('https://versionhistory.googleapis.com/')) {
+      return Response.json({ versions: [{ version: '161.0.7000.1' }] });
+    }
     calls.push({ url: String(url), init });
     const next = responses[calls.length - 1];
     if (!next) throw new Error(`unexpected fetch #${calls.length}`);

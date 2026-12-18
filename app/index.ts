@@ -5,6 +5,7 @@ import { Client } from 'discord.js-selfbot-youtsuho-v13';
 import {
   JoinRequestsClient,
   type APIJoinRequest,
+  type ClientProperties,
   type FormResponse,
   type JoinRequest,
 } from 'discord-join-requests';
@@ -141,26 +142,48 @@ async function main(): Promise<void> {
   const messageMap = await loadMessageMap();
   console.log(`[startup] restored ${messageMap.size} pending notification(s)`);
 
-  // Gateway + messaging: discord.js-selfbot-youtsuho-v13
+  // One Gateway session for the account: discord.js-selfbot-youtsuho-v13.
+  // Two sessions with different client identities on one token are a likely
+  // reason Discord invalidates the token, so this library only does REST here.
   const djs = new Client({});
-  // Join-request specific: our library (separate gateway + REST for approve/reject)
-  // subscribe() is re-sent after every reconnect, so join requests keep arriving.
-  const jr = new JoinRequestsClient();
-  jr.subscribe(GUILD_ID!, CHANNEL_ID!);
+  // REST requests describe the same client as the selfbot: it sends this object
+  // as both its IDENTIFY properties and its X-Super-Properties header.
+  const jr = new JoinRequestsClient({
+    properties: djs.options.ws?.properties as Partial<ClientProperties>,
+  });
+  jr.rest.setToken(TOKEN!);
+
+  // Feed the selfbot's Gateway events into this library's joinRequest* events.
+  djs.on('raw', (packet: { t?: string | null; d: unknown }) => {
+    if (packet.t) jr.handleDispatch(packet.t, packet.d);
+  });
+
+  // Opcode 14 subscribes to the guild so join-request events arrive.
+  // Sent again after every identify and resume, since a new session forgets it.
+  const subscribeGuild = () => {
+    djs.ws.broadcast({
+      op: 14,
+      d: {
+        guild_id: GUILD_ID,
+        typing: true,
+        activities: true,
+        threads: true,
+        channels: { [CHANNEL_ID!]: [[0, 99]] },
+      },
+    });
+    console.log(`[djs] subscribed to guild ${GUILD_ID}`);
+  };
+  djs.on('shardReady', subscribeGuild);
+  djs.on('shardResume', subscribeGuild);
 
   djs.once('ready', () => {
     console.log(`[djs] logged in as ${djs.user?.tag ?? '(unknown)'}`);
   });
 
-  jr.on('ready', () => {
-    console.log(`[jr] join-request gateway ready, watching guild ${GUILD_ID}`);
-  });
-  jr.on('disconnect', (code, reason, willReconnect) =>
-    console.warn('[jr] disconnected:', code, reason, { willReconnect })
-  );
+  jr.on('debug', (message) => console.log('[jr:debug]', message));
   jr.on('error', (e) => console.error('[jr] error:', e));
 
-  // ---- Debug: log all dispatch events from our gateway ----
+  // ---- Debug: log every dispatch event fed into jr ----
   jr.on('raw', (event, data) => {
     console.log(`[jr:dispatch] ${event}`);
     if (event.includes('JOIN_REQUEST')) {
@@ -308,7 +331,6 @@ async function main(): Promise<void> {
   });
 
   await djs.login(TOKEN!);
-  await jr.login(TOKEN!);
 
   // ---- Startup diagnostic: check REST API access & pending requests ----
   try {
