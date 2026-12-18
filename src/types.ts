@@ -1,10 +1,7 @@
 export type ApplicationStatus = 'APPROVED' | 'REJECTED';
 export type JoinRequestStatus = 'SUBMITTED' | 'APPROVED' | 'REJECTED';
 export type FormFieldType =
-  | 'TERMS'
-  | 'TEXT_INPUT'
-  | 'PARAGRAPH'
-  | 'MULTIPLE_CHOICE';
+  'TERMS' | 'TEXT_INPUT' | 'PARAGRAPH' | 'MULTIPLE_CHOICE';
 
 export interface FormField {
   field_type: FormFieldType;
