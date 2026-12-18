@@ -5,18 +5,24 @@ on:
 
 permissions:
   contents: write
+  # npm Trusted Publishing exchanges this OIDC token for a short-lived publish credential.
   id-token: write
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
+          # A publishing job must not restore a cache other workflows can write to.
+          package-manager-cache: false
+
+      # Trusted Publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@latest
 
       - run: npm ci
       - run: npm run build
@@ -26,14 +32,13 @@ jobs:
         id: version
         run: echo "value=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
 
+      # No NODE_AUTH_TOKEN: npm authenticates with the OIDC token and adds provenance itself.
+      # A failure here stops the job, so no GitHub Release is created for an unpublished version.
       - name: Publish to npm
-        run: npm publish --provenance --access public
-        continue-on-error: true
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ steps.version.outputs.value }}
           generate_release_notes: true
