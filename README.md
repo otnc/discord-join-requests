@@ -52,6 +52,10 @@ const { JoinRequestsClient } = require('discord-join-requests');
 | Option | Type | Description |
 |---|---|---|
 | `token` | `string` | Discord user token (not a bot token) |
+| `apiVersion` | `9 \| 10` | REST API version (default: `9`) |
+| `gatewayVersion` | `9 \| 10` | Gateway version (default: `9`) |
+
+The official Discord client uses v9 for both REST and Gateway, so v9 stays the default. v10 has not been tested with user tokens yet. The two options are separate so you can switch only REST or only Gateway and tell which one fails.
 
 ---
 

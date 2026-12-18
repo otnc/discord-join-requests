@@ -61,8 +61,12 @@ export class JoinRequestsClient extends EventEmitter {
   constructor(options: ClientOptions) {
     super();
 
-    this.rest = new DiscordRestClient(options.token);
-    this.gateway = new DiscordGateway(options.token);
+    this.rest = new DiscordRestClient(options.token, {
+      apiVersion: options.apiVersion,
+    });
+    this.gateway = new DiscordGateway(options.token, {
+      gatewayVersion: options.gatewayVersion,
+    });
 
     this.gateway.on('GUILD_JOIN_REQUEST_CREATE', (payload) => {
       this.emit('joinRequest', payload);

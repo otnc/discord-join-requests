@@ -1,8 +1,11 @@
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
-import { GatewayJoinRequestCreatePayload } from './types.js';
+import { DiscordApiVersion, GatewayJoinRequestCreatePayload } from './types.js';
 
-const GATEWAY_URL = 'wss://gateway.discord.gg/?v=9&encoding=json';
+export interface GatewayOptions {
+  /** Gateway version (default: 9). */
+  gatewayVersion?: DiscordApiVersion;
+}
 
 const GatewayOpCode = {
   DISPATCH: 0,
@@ -61,10 +64,12 @@ export class DiscordGateway extends EventEmitter {
   private sessionId: string | null = null;
   private readonly token: string;
   private destroyed = false;
+  readonly url: string;
 
-  constructor(token: string) {
+  constructor(token: string, options: GatewayOptions = {}) {
     super();
     this.token = token;
+    this.url = `wss://gateway.discord.gg/?v=${options.gatewayVersion ?? 9}&encoding=json`;
   }
 
   connect(): void {
@@ -101,7 +106,7 @@ export class DiscordGateway extends EventEmitter {
   }
 
   private _createSocket(): void {
-    const ws = new WebSocket(GATEWAY_URL);
+    const ws = new WebSocket(this.url);
     this.ws = ws;
 
     ws.on('open', () => {

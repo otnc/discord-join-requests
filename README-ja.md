@@ -52,6 +52,10 @@ const { JoinRequestsClient } = require('discord-join-requests');
 | オプション | 型 | 説明 |
 |---|---|---|
 | `token` | `string` | Discordのユーザートークン（Botトークンは不可） |
+| `apiVersion` | `9 \| 10` | REST APIのバージョン(既定値: `9`) |
+| `gatewayVersion` | `9 \| 10` | Gatewayのバージョン(既定値: `9`) |
+
+公式のDiscordクライアントはRESTとGatewayの両方でv9を使っているため、既定値はv9のままにしています。ユーザートークンでのv10の動作はまだ検証していません。RESTとGatewayを別々に切り替えられるので、失敗したときにどちらが原因かを切り分けられます。
 
 ---
 

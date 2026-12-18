@@ -76,8 +76,21 @@ export interface GatewayJoinRequestCreatePayload {
   request: JoinRequest;
 }
 
+/** Discord API versions this library can target. v9 matches the official client. */
+export type DiscordApiVersion = 9 | 10;
+
 export interface ClientOptions {
   token: string;
+  /**
+   * REST API version used for `https://discord.com/api/v{n}` (default: 9).
+   * v10 is untested with user tokens; opt in at your own risk.
+   */
+  apiVersion?: DiscordApiVersion;
+  /**
+   * Gateway version used for `wss://gateway.discord.gg/?v={n}` (default: 9).
+   * Set independently of `apiVersion` so a failure can be isolated to REST or Gateway.
+   */
+  gatewayVersion?: DiscordApiVersion;
 }
 
 export interface ClientEvents {
