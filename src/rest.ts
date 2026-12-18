@@ -1,226 +1,206 @@
-import {
-  ApproveRejectOptions,
+import { DiscordAPIError, RateLimitError } from './errors.js';
+import type {
+  APIActionJoinRequestBody,
+  APIJoinRequest,
+  APIJoinRequestList,
+  APIMemberVerification,
   DiscordApiVersion,
-  DiscordMessage,
-  DiscordUser,
-  GetRequestsOptions,
-  JoinRequest,
-  JoinRequestsResponse,
-  MemberVerification,
-  SendMessageOptions,
 } from './types.js';
+import type { JoinRequestStatus } from './constants.js';
 
-export interface RestClientOptions {
+const BROWSER_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+// Some user-only endpoints reject requests without the client info the official client sends.
+const SUPER_PROPERTIES = Buffer.from(
+  JSON.stringify({
+    os: 'Windows',
+    browser: 'Chrome',
+    device: '',
+    system_locale: 'en-US',
+    browser_user_agent: BROWSER_USER_AGENT,
+    browser_version: '131.0.0.0',
+    os_version: '10',
+    referrer: '',
+    referring_domain: '',
+    referrer_current: '',
+    referring_domain_current: '',
+    release_channel: 'stable',
+    client_build_number: 349522,
+    client_event_source: null,
+  }),
+).toString('base64');
+
+export interface RestOptions {
+  /** User token. Can also be set later with {@link DiscordRestClient.setToken}. */
+  token?: string;
   /** REST API version (default: 9). */
   apiVersion?: DiscordApiVersion;
+  /** Retries for 429 and 5xx responses before throwing (default: 3). */
+  retries?: number;
 }
 
-export interface RestRequestOptions {
-  /** Automatically wait and retry on 429 (default: true) */
-  retryRateLimit?: boolean;
-  /** Maximum 429 retries before giving up (default: 3) */
-  maxRateLimitRetries?: number;
+export interface RequestOptions {
+  body?: unknown;
+  query?: Record<string, string | number | undefined>;
 }
 
+export interface JoinRequestListQuery {
+  status?: JoinRequestStatus;
+  /** 1–100, Discord's default is 100. */
+  limit?: number;
+  before?: string;
+  after?: string;
+}
+
+/**
+ * Low-level REST client. It returns Discord's raw snake_case data; use
+ * `client.joinRequests` for camelCase structures with methods.
+ *
+ * @example
+ * ```ts
+ * const rest = new DiscordRestClient({ token: process.env.DISCORD_TOKEN });
+ * const { guild_join_requests } = await rest.getJoinRequests(guildId, { status: 'SUBMITTED' });
+ * // Any other endpoint:
+ * const me = await rest.request('GET', '/users/@me');
+ * ```
+ */
 export class DiscordRestClient {
-  private readonly headers: Record<string, string>;
   readonly baseUrl: string;
+  private readonly retries: number;
+  private token: string | null;
 
-  constructor(token: string, options: RestClientOptions = {}) {
+  constructor(options: RestOptions = {}) {
     this.baseUrl = `https://discord.com/api/v${options.apiVersion ?? 9}`;
-    // X-Super-Properties: base64-encoded client info required by some Discord endpoints
-    const superProperties = Buffer.from(
-      JSON.stringify({
-        os: 'Windows',
-        browser: 'Chrome',
-        device: '',
-        system_locale: 'en-US',
-        browser_user_agent:
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        browser_version: '131.0.0.0',
-        os_version: '10',
-        referrer: '',
-        referring_domain: '',
-        referrer_current: '',
-        referring_domain_current: '',
-        release_channel: 'stable',
-        client_build_number: 349522,
-        client_event_source: null,
-      }),
-    ).toString('base64');
+    this.retries = options.retries ?? 3;
+    this.token = options.token ?? null;
+  }
 
-    this.headers = {
-      Authorization: token,
-      'Content-Type': 'application/json',
-      'X-Super-Properties': superProperties,
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    };
+  setToken(token: string): this {
+    this.token = token;
+    return this;
   }
 
   /**
-   * Public low-level request method. Use it for custom endpoints not
-   * covered by the typed helpers on this class.
+   * Sends a request and parses the JSON response. Waits and retries on 429
+   * (using Discord's `retry_after`) and on 5xx, up to `retries` times.
+   *
+   * @throws {RateLimitError} when still rate limited after the retries.
+   * @throws {DiscordAPIError} for any other non-2xx response.
    */
   async request<T>(
     method: string,
     path: string,
-    body?: unknown,
-    query?: Record<string, string>,
-    options: RestRequestOptions = {},
+    { body, query }: RequestOptions = {},
   ): Promise<T> {
-    const { retryRateLimit = true, maxRateLimitRetries = 3 } = options;
-
-    let url = `${this.baseUrl}${path}`;
-    if (query && Object.keys(query).length > 0) {
-      url += `?${new URLSearchParams(query).toString()}`;
+    if (this.token === null) {
+      throw new Error(
+        'No token set. Call client.login(token) or rest.setToken(token) first.',
+      );
     }
+    const search = new URLSearchParams(
+      Object.entries(query ?? {}).flatMap(([key, value]) =>
+        value === undefined ? [] : [[key, String(value)] as [string, string]],
+      ),
+    ).toString();
+    const url = `${this.baseUrl}${path}${search ? `?${search}` : ''}`;
+    const headers = {
+      Authorization: this.token,
+      'Content-Type': 'application/json',
+      'User-Agent': BROWSER_USER_AGENT,
+      'X-Super-Properties': SUPER_PROPERTIES,
+    };
 
-    let attempts = 0;
-    while (true) {
+    for (let attempt = 0; ; attempt++) {
       const response = await fetch(url, {
         method,
-        headers: this.headers,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
       });
+      if (response.status === 204) return undefined as T;
 
-      if (response.ok) {
-        if (response.status === 204) return undefined as unknown as T;
-        return response.json() as Promise<T>;
-      }
+      const text = await response.text();
+      const parsed = parseJson(text);
+      if (response.ok) return parsed as T;
 
-      const errorBody = await response.text().catch(() => '');
-      let discordCode: number | undefined;
-      let retryAfter = 1;
-      try {
-        const parsed = JSON.parse(errorBody) as {
-          code?: number;
-          retry_after?: number;
-        };
-        discordCode = parsed.code;
-        if (parsed.retry_after !== undefined) retryAfter = parsed.retry_after;
-      } catch {
-        // ignore parse errors
-      }
-
-      if (discordCode === 10068) {
-        throw new Error(
-          'Unknown Guild Member Verification Form: join requests are not enabled on this server.',
-        );
-      }
-
-      switch (response.status) {
-        case 401:
-          throw new Error('401 Unauthorized: Invalid or missing token.');
-        case 403:
-          throw new Error(
-            '403 Forbidden: Missing KICK_MEMBERS permission in this guild.',
-          );
-        case 429: {
-          if (retryRateLimit && attempts < maxRateLimitRetries) {
-            attempts += 1;
-            await new Promise((r) => setTimeout(r, retryAfter * 1000));
-            continue;
-          }
-          throw new Error(
-            `429 Too Many Requests: Rate limited. Retry after ${retryAfter}s.`,
-          );
+      const canRetry = attempt < this.retries;
+      if (response.status === 429) {
+        const { retryAfter, global } = readRateLimit(response, parsed);
+        if (!canRetry) {
+          throw new RateLimitError(method, path, parsed, retryAfter, global);
         }
-        case 500:
-        case 502:
-        case 503:
-        case 504: {
-          if (attempts < maxRateLimitRetries) {
-            attempts += 1;
-            await new Promise((r) => setTimeout(r, 1000 * attempts));
-            continue;
-          }
-          throw new Error(`HTTP ${response.status}: ${errorBody}`);
-        }
-        default:
-          throw new Error(`HTTP ${response.status}: ${errorBody}`);
+        await sleep(retryAfter * 1000);
+        continue;
       }
+      if (response.status >= 500 && canRetry) {
+        await sleep(1000 * 2 ** attempt);
+        continue;
+      }
+      throw new DiscordAPIError(
+        response.status,
+        readErrorCode(parsed),
+        method,
+        path,
+        parsed,
+      );
     }
   }
 
-  // -------- Join-request endpoints --------
-
-  async getMemberVerification(guildId: string): Promise<MemberVerification> {
-    return this.request<MemberVerification>(
+  getMemberVerification(guildId: string) {
+    return this.request<APIMemberVerification>(
       'GET',
       `/guilds/${guildId}/member-verification`,
     );
   }
 
-  async getJoinRequests(
-    guildId: string,
-    options: GetRequestsOptions = {},
-  ): Promise<JoinRequestsResponse> {
-    const query: Record<string, string> = {};
-    if (options.status !== undefined) query['status'] = options.status;
-    if (options.limit !== undefined) query['limit'] = String(options.limit);
-    if (options.before !== undefined) query['before'] = options.before;
-    if (options.after !== undefined) query['after'] = options.after;
-
-    return this.request<JoinRequestsResponse>(
+  getJoinRequests(guildId: string, query: JoinRequestListQuery = {}) {
+    return this.request<APIJoinRequestList>(
       'GET',
       `/guilds/${guildId}/requests`,
-      undefined,
-      query,
+      { query: { ...query } },
     );
   }
 
-  async approveOrReject(
+  actionJoinRequest(
     guildId: string,
     userId: string,
-    options: ApproveRejectOptions,
-  ): Promise<JoinRequest> {
-    if (
-      options.rejection_reason !== undefined &&
-      options.rejection_reason.length > 160
-    ) {
-      throw new Error('rejection_reason must be 160 characters or fewer.');
-    }
-
-    return this.request<JoinRequest>(
+    body: APIActionJoinRequestBody,
+  ) {
+    return this.request<APIJoinRequest>(
       'PATCH',
       `/guilds/${guildId}/requests/${userId}`,
-      options,
-    );
-  }
-
-  async approve(guildId: string, userId: string): Promise<JoinRequest> {
-    return this.approveOrReject(guildId, userId, {
-      action: 'APPROVED',
-    });
-  }
-
-  async reject(
-    guildId: string,
-    userId: string,
-    reason?: string,
-  ): Promise<JoinRequest> {
-    return this.approveOrReject(guildId, userId, {
-      action: 'REJECTED',
-      ...(reason !== undefined ? { rejection_reason: reason } : {}),
-    });
-  }
-
-  // -------- General helpers --------
-
-  async getUser(userId: string): Promise<DiscordUser> {
-    return this.request<DiscordUser>('GET', `/users/${userId}`);
-  }
-
-  async sendMessage(
-    channelId: string,
-    options: SendMessageOptions | string,
-  ): Promise<DiscordMessage> {
-    const body = typeof options === 'string' ? { content: options } : options;
-    return this.request<DiscordMessage>(
-      'POST',
-      `/channels/${channelId}/messages`,
-      body,
+      { body },
     );
   }
 }
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const parseJson = (text: string): unknown => {
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+};
+
+const readErrorCode = (body: unknown) =>
+  body !== null &&
+  typeof body === 'object' &&
+  'code' in body &&
+  typeof body.code === 'number'
+    ? body.code
+    : undefined;
+
+const readRateLimit = (response: Response, body: unknown) => {
+  const fromBody =
+    body !== null && typeof body === 'object'
+      ? (body as { retry_after?: number; global?: boolean })
+      : {};
+  const header = response.headers.get('retry-after');
+  return {
+    retryAfter: fromBody.retry_after ?? (header === null ? 1 : Number(header)),
+    global: fromBody.global ?? false,
+  };
+};

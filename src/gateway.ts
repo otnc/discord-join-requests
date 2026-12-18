@@ -1,22 +1,29 @@
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
-import { DiscordApiVersion, GatewayJoinRequestCreatePayload } from './types.js';
+import { GatewayError } from './errors.js';
+import type { APIUser, DiscordApiVersion } from './types.js';
 
-export interface GatewayOptions {
-  /** Gateway version (default: 9). */
-  gatewayVersion?: DiscordApiVersion;
-}
+const DEFAULT_GATEWAY_URL = 'wss://gateway.discord.gg';
+const MAX_RECONNECT_DELAY_MS = 60_000;
 
 const GatewayOpCode = {
   DISPATCH: 0,
   HEARTBEAT: 1,
   IDENTIFY: 2,
+  RESUME: 6,
   RECONNECT: 7,
   INVALID_SESSION: 9,
   HELLO: 10,
   HEARTBEAT_ACK: 11,
   LAZY_REQUEST: 14,
 } as const;
+
+// Reconnecting after these would only repeat the failure (and look like abuse to Discord).
+const FATAL_CLOSE_CODES = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
+// The session is gone: reconnect, but IDENTIFY instead of RESUME.
+const SESSION_INVALIDATING_CLOSE_CODES = new Set([4007, 4009]);
+// Any code other than 1000/1001 keeps the session resumable when we close it ourselves.
+const RESUMABLE_CLOSE_CODE = 4000;
 
 interface GatewayPayload {
   op: number;
@@ -25,197 +32,190 @@ interface GatewayPayload {
   t?: string | null;
 }
 
+export interface GatewayReadyData {
+  session_id: string;
+  resume_gateway_url: string;
+  user: APIUser;
+}
+
+export interface GatewayOptions {
+  /** Gateway version (default: 9). */
+  gatewayVersion?: DiscordApiVersion;
+}
+
 export interface GatewayEvents {
-  GUILD_JOIN_REQUEST_CREATE: [payload: GatewayJoinRequestCreatePayload];
-  GUILD_JOIN_REQUEST_UPDATE: [payload: GatewayJoinRequestCreatePayload];
-  GUILD_JOIN_REQUEST_DELETE: [payload: GatewayJoinRequestCreatePayload];
   dispatch: [event: string, data: unknown];
-  ready: [];
-  disconnect: [code: number, reason: string];
+  ready: [data: GatewayReadyData];
+  resumed: [];
+  /** `willReconnect` is false after `destroy()` and after a fatal close code. */
+  close: [code: number, reason: string, willReconnect: boolean];
+  fatal: [error: GatewayError];
+  debug: [message: string];
   error: [error: Error];
 }
 
-export declare interface DiscordGateway {
-  on<K extends keyof GatewayEvents>(
-    event: K,
-    listener: (...args: GatewayEvents[K]) => void,
-  ): this;
-  once<K extends keyof GatewayEvents>(
-    event: K,
-    listener: (...args: GatewayEvents[K]) => void,
-  ): this;
-  off<K extends keyof GatewayEvents>(
-    event: K,
-    listener: (...args: GatewayEvents[K]) => void,
-  ): this;
-  emit<K extends keyof GatewayEvents>(
-    event: K,
-    ...args: GatewayEvents[K]
-  ): boolean;
-}
-
-export class DiscordGateway extends EventEmitter {
+/**
+ * User-account Gateway connection. It keeps the session alive with heartbeats,
+ * resumes after drops instead of identifying again, backs off between
+ * reconnects, and stops for good on close codes such as 4004 (invalid token).
+ */
+export class DiscordGateway extends EventEmitter<GatewayEvents> {
+  private readonly query: string;
+  private token: string | null = null;
   private ws: WebSocket | null = null;
-  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  private heartbeatInitialTimer: ReturnType<typeof setTimeout> | null = null;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private heartbeatTimer: NodeJS.Timeout | null = null;
+  private heartbeatInitialTimer: NodeJS.Timeout | null = null;
+  private reconnectTimer: NodeJS.Timeout | null = null;
   private heartbeatAcked = true;
   private sequence: number | null = null;
   private sessionId: string | null = null;
-  private readonly token: string;
-  private destroyed = false;
-  readonly url: string;
+  private resumeUrl: string | null = null;
+  private reconnectAttempts = 0;
+  private destroyed = true;
 
-  constructor(token: string, options: GatewayOptions = {}) {
+  constructor(options: GatewayOptions = {}) {
     super();
-    this.token = token;
-    this.url = `wss://gateway.discord.gg/?v=${options.gatewayVersion ?? 9}&encoding=json`;
+    this.query = `/?v=${options.gatewayVersion ?? 9}&encoding=json`;
   }
 
-  connect(): void {
-    if (this.ws) return;
+  connect(token: string): void {
+    if (!this.destroyed) return;
+    this.token = token;
     this.destroyed = false;
-    this._createSocket();
+    this.openSocket();
   }
 
   destroy(): void {
     this.destroyed = true;
-    this._cleanup();
+    this.sessionId = null;
+    this.sequence = null;
+    this.resumeUrl = null;
+    this.teardown(1000);
   }
 
   /**
-   * Subscribe to a guild via opcode 14 (Lazy Request).
-   * Must be called after READY to receive guild-specific events
-   * such as GUILD_JOIN_REQUEST_CREATE.
+   * Opcode 14 (Lazy Request). The official client sends it when a server is
+   * opened; without it, server-scoped events such as join requests may not arrive.
    */
   subscribeGuild(guildId: string, channelId?: string): void {
-    const channels: Record<string, number[][]> = {};
-    if (channelId) {
-      channels[channelId] = [[0, 99]];
-    }
-    this._send({
+    this.send({
       op: GatewayOpCode.LAZY_REQUEST,
       d: {
         guild_id: guildId,
         typing: true,
         activities: true,
         threads: true,
-        ...(channelId ? { channels } : {}),
+        ...(channelId ? { channels: { [channelId]: [[0, 99]] } } : {}),
       },
     });
   }
 
-  private _createSocket(): void {
-    const ws = new WebSocket(this.url);
+  private openSocket(): void {
+    const url = `${this.resumeUrl ?? DEFAULT_GATEWAY_URL}${this.query}`;
+    this.emit('debug', `Connecting to ${url}`);
+    const ws = new WebSocket(url);
     this.ws = ws;
 
-    ws.on('open', () => {
-      this.heartbeatAcked = true;
+    ws.on('message', (data) => {
+      const payload = parsePayload(data.toString());
+      if (payload) this.handlePayload(payload);
     });
-
-    ws.on('message', (data: WebSocket.RawData) => {
-      let payload: GatewayPayload;
-      try {
-        payload = JSON.parse(data.toString()) as GatewayPayload;
-      } catch {
-        return;
-      }
-      this._handlePayload(payload);
-    });
-
-    ws.on('close', (code: number, reason: Buffer) => {
-      this._cleanup();
-      if (!this.destroyed) {
-        this.emit('disconnect', code, reason.toString());
-        // Auto-reconnect after a short delay
-        this.reconnectTimer = setTimeout(() => {
-          if (!this.destroyed) this._createSocket();
-        }, 2000);
-      }
-    });
-
-    ws.on('error', (err: Error) => {
-      this.emit('error', err);
-    });
+    ws.on('close', (code, reason) => this.handleClose(code, reason.toString()));
+    ws.on('error', (error) => this.emit('error', error));
   }
 
-  private _handlePayload(payload: GatewayPayload): void {
+  private handleClose(code: number, reason: string): void {
+    this.teardown();
+    if (this.destroyed) return;
+
+    if (FATAL_CLOSE_CODES.has(code)) {
+      this.destroyed = true;
+      this.emit('close', code, reason, false);
+      this.emit('fatal', new GatewayError(code, reason));
+      return;
+    }
+    if (SESSION_INVALIDATING_CLOSE_CODES.has(code)) {
+      this.sessionId = null;
+      this.sequence = null;
+    }
+    this.emit('close', code, reason, true);
+    this.scheduleReconnect();
+  }
+
+  private handlePayload(payload: GatewayPayload): void {
     if (payload.s !== null && payload.s !== undefined) {
       this.sequence = payload.s;
     }
 
     switch (payload.op) {
       case GatewayOpCode.HELLO: {
-        const d = payload.d as { heartbeat_interval: number };
-        this._startHeartbeat(d.heartbeat_interval);
-        this._identify();
+        const { heartbeat_interval } = payload.d as {
+          heartbeat_interval: number;
+        };
+        this.startHeartbeat(heartbeat_interval);
+        if (this.sessionId !== null && this.sequence !== null) {
+          this.emit('debug', `Resuming session ${this.sessionId}`);
+          this.send({
+            op: GatewayOpCode.RESUME,
+            d: {
+              token: this.token,
+              session_id: this.sessionId,
+              seq: this.sequence,
+            },
+          });
+        } else {
+          this.identify();
+        }
         break;
       }
-
       case GatewayOpCode.HEARTBEAT_ACK:
         this.heartbeatAcked = true;
         break;
-
       case GatewayOpCode.HEARTBEAT:
-        this._sendHeartbeat();
+        this.sendHeartbeat();
         break;
-
       case GatewayOpCode.RECONNECT:
-        this._reconnect();
+        this.emit('debug', 'Discord asked to reconnect');
+        this.reconnectNow();
         break;
-
-      case GatewayOpCode.INVALID_SESSION:
-        this.sessionId = null;
-        this.sequence = null;
+      case GatewayOpCode.INVALID_SESSION: {
+        const resumable = payload.d === true;
+        this.emit('debug', `Invalid session (resumable: ${resumable})`);
+        if (!resumable) {
+          this.sessionId = null;
+          this.sequence = null;
+        }
+        this.teardown(RESUMABLE_CLOSE_CODE);
+        // Discord asks clients to wait 1–5 s before identifying again.
         this.reconnectTimer = setTimeout(
-          () => {
-            if (!this.destroyed) this._identify();
-          },
+          () => this.openSocket(),
           1000 + Math.random() * 4000,
         );
         break;
-
+      }
       case GatewayOpCode.DISPATCH:
-        this._handleDispatch(payload.t ?? '', payload.d);
+        this.handleDispatch(payload.t ?? '', payload.d);
         break;
     }
   }
 
-  private _handleDispatch(event: string, data: unknown): void {
-    this.emit('dispatch', event, data);
-
+  private handleDispatch(event: string, data: unknown): void {
     if (event === 'READY') {
-      const d = data as { session_id: string };
-      this.sessionId = d.session_id;
-      this.emit('ready');
-      return;
+      const ready = data as GatewayReadyData;
+      this.sessionId = ready.session_id;
+      this.resumeUrl = ready.resume_gateway_url;
+      this.reconnectAttempts = 0;
+      this.emit('ready', ready);
+    } else if (event === 'RESUMED') {
+      this.reconnectAttempts = 0;
+      this.emit('resumed');
     }
-
-    if (event === 'GUILD_JOIN_REQUEST_CREATE') {
-      this.emit(
-        'GUILD_JOIN_REQUEST_CREATE',
-        data as GatewayJoinRequestCreatePayload,
-      );
-    }
-
-    if (event === 'GUILD_JOIN_REQUEST_UPDATE') {
-      this.emit(
-        'GUILD_JOIN_REQUEST_UPDATE',
-        data as GatewayJoinRequestCreatePayload,
-      );
-    }
-
-    if (event === 'GUILD_JOIN_REQUEST_DELETE') {
-      this.emit(
-        'GUILD_JOIN_REQUEST_DELETE',
-        data as GatewayJoinRequestCreatePayload,
-      );
-    }
+    this.emit('dispatch', event, data);
   }
 
-  private _identify(): void {
-    // User-token IDENTIFY — no `intents` (bot-only). Mimics a real Discord client.
-    this._send({
+  private identify(): void {
+    // A user-token IDENTIFY has no `intents` (bot-only); it mirrors the official client.
+    this.send({
       op: GatewayOpCode.IDENTIFY,
       d: {
         token: this.token,
@@ -230,12 +230,7 @@ export class DiscordGateway extends EventEmitter {
           browser_version: '131.0.0.0',
           os_version: '10',
         },
-        presence: {
-          status: 'online',
-          since: 0,
-          activities: [],
-          afk: false,
-        },
+        presence: { status: 'online', since: 0, activities: [], afk: false },
         compress: false,
         client_state: {
           guild_versions: {},
@@ -250,68 +245,80 @@ export class DiscordGateway extends EventEmitter {
     });
   }
 
-  private _startHeartbeat(interval: number): void {
-    this._clearHeartbeatTimers();
-
-    const jitter = Math.floor(Math.random() * interval);
+  private startHeartbeat(interval: number): void {
+    this.clearHeartbeatTimers();
+    this.heartbeatAcked = true;
+    // The first beat is jittered so many clients do not beat in lockstep.
     this.heartbeatInitialTimer = setTimeout(() => {
       this.heartbeatInitialTimer = null;
-      if (this.destroyed || !this.ws || this.ws.readyState !== WebSocket.OPEN)
-        return;
-      this._sendHeartbeat();
+      this.sendHeartbeat();
       this.heartbeatTimer = setInterval(() => {
         if (!this.heartbeatAcked) {
-          // Zombie connection — reconnect
-          this._reconnect();
+          this.emit('debug', 'Heartbeat not acknowledged, reconnecting');
+          this.reconnectNow();
           return;
         }
-        this._sendHeartbeat();
+        this.sendHeartbeat();
       }, interval);
-    }, jitter);
+    }, Math.random() * interval);
   }
 
-  private _sendHeartbeat(): void {
+  private sendHeartbeat(): void {
     this.heartbeatAcked = false;
-    this._send({ op: GatewayOpCode.HEARTBEAT, d: this.sequence });
+    this.send({ op: GatewayOpCode.HEARTBEAT, d: this.sequence });
   }
 
-  private _send(data: unknown): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+  private send(data: unknown): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(data));
     }
   }
 
-  private _reconnect(): void {
-    this._cleanup();
-    if (!this.destroyed) this._createSocket();
+  private reconnectNow(): void {
+    this.teardown(RESUMABLE_CLOSE_CODE);
+    if (!this.destroyed) this.openSocket();
   }
 
-  private _clearHeartbeatTimers(): void {
-    if (this.heartbeatInitialTimer) {
-      clearTimeout(this.heartbeatInitialTimer);
-      this.heartbeatInitialTimer = null;
-    }
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
+  private scheduleReconnect(): void {
+    const delay =
+      Math.min(1000 * 2 ** this.reconnectAttempts, MAX_RECONNECT_DELAY_MS) +
+      Math.random() * 1000;
+    this.reconnectAttempts++;
+    this.emit('debug', `Reconnecting in ${Math.round(delay)} ms`);
+    this.reconnectTimer = setTimeout(() => this.openSocket(), delay);
   }
 
-  private _cleanup(): void {
-    this._clearHeartbeatTimers();
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
+  private clearHeartbeatTimers(): void {
+    if (this.heartbeatInitialTimer) clearTimeout(this.heartbeatInitialTimer);
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.heartbeatInitialTimer = null;
+    this.heartbeatTimer = null;
+  }
+
+  /** Stops timers and drops the socket without firing its close handler. */
+  private teardown(closeCode?: number): void {
+    this.clearHeartbeatTimers();
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    if (!this.ws) return;
+    this.ws.removeAllListeners();
+    // Keep a no-op error listener: closing a CONNECTING socket emits 'error'.
+    this.ws.on('error', () => {});
+    if (
+      closeCode !== undefined &&
+      (this.ws.readyState === WebSocket.OPEN ||
+        this.ws.readyState === WebSocket.CONNECTING)
+    ) {
+      this.ws.close(closeCode);
     }
-    if (this.ws) {
-      this.ws.removeAllListeners();
-      if (
-        this.ws.readyState === WebSocket.OPEN ||
-        this.ws.readyState === WebSocket.CONNECTING
-      ) {
-        this.ws.close();
-      }
-      this.ws = null;
-    }
+    this.ws = null;
   }
 }
+
+const parsePayload = (text: string) => {
+  try {
+    return JSON.parse(text) as GatewayPayload;
+  } catch {
+    return null;
+  }
+};
