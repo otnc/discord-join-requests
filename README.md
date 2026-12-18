@@ -14,32 +14,33 @@ Unofficial Node.js library for automating Discord server join requests (Apply to
 npm install discord-join-requests
 ```
 
+Requires Node.js 22.19.0 or later.
+
 ## Quick Start
 
 ```ts
 import { JoinRequestsClient } from 'discord-join-requests';
 
-const client = new JoinRequestsClient({ token: 'YOUR_USER_TOKEN' });
+const client = new JoinRequestsClient({ guilds: ['GUILD_ID'] });
 
-client.on('ready', () => {
-  console.log('Connected to Discord Gateway');
+client.on('ready', () => console.log(`Logged in as ${client.user?.username}`));
+
+client.on('joinRequestCreate', async (request) => {
+  console.log(`${request.user?.displayName ?? request.userId} applied`);
+  for (const { label, answer } of request.responses) {
+    console.log(`${label}: ${answer ?? '(no answer)'}`);
+  }
+
+  await request.approve();
+  // or: await request.reject('Does not meet requirements.'); (max 160 characters)
 });
 
-client.on('joinRequest', async ({ guild_id, request }) => {
-  console.log(`New request from user ${request.user_id}`);
-  console.log('Answers:', request.form_responses);
+client.on('error', console.error);
 
-  // Approve
-  await client.approve(guild_id, request.user_id);
-
-  // Or reject with an optional reason (max 160 chars)
-  // await client.reject(guild_id, request.user_id, 'Does not meet requirements.');
-});
-
-client.on('error', (err) => console.error(err));
-
-client.connect();
+await client.login('YOUR_USER_TOKEN'); // defaults to process.env.DISCORD_TOKEN
 ```
+
+The account needs the **Kick Members** permission in the server to receive join-request events and to approve or reject requests.
 
 CommonJS:
 
@@ -49,163 +50,163 @@ const { JoinRequestsClient } = require('discord-join-requests');
 
 ## API
 
-### `new JoinRequestsClient(options)`
+### `new JoinRequestsClient(options?)`
 
 | Option | Type | Description |
 |---|---|---|
-| `token` | `string` | Discord user token (not a bot token) |
+| `guilds` | `string[]` | Server IDs to subscribe to. They are subscribed again after every reconnect |
 | `apiVersion` | `9 \| 10` | REST API version (default: `9`) |
 | `gatewayVersion` | `9 \| 10` | Gateway version (default: `9`) |
+| `restRetries` | `number` | Retries for REST 429 and 5xx responses (default: `3`) |
 
-The official Discord client uses v9 for both REST and Gateway, so v9 stays the default. v10 has not been tested with user tokens yet. The two options are separate so you can switch only REST or only Gateway and tell which one fails.
+The official Discord client uses v9 for both REST and Gateway, so v9 stays the default. v10 has not been tested with user tokens yet. The two version options are separate so you can switch only REST or only Gateway and tell which one fails.
 
-***
+### Client methods
+
+| Method | Description |
+|---|---|
+| `login(token?)` | Sets the token and connects to the Gateway. Resolves when `ready` fires. Rejects with a `GatewayError` if Discord refuses the connection (e.g. invalid token) |
+| `destroy()` | Closes the Gateway connection. REST calls keep working |
+| `subscribe(guildId, channelId?)` | Subscribes to a server's events now and after every reconnect. Pass a text channel ID if events do not arrive without one |
+| `isReady()` | Whether `ready` has fired and the client has not been destroyed |
+
+`client.user` is the logged-in account and `client.readyAt` the time `ready` fired.
 
 ### Events
 
-#### `client.on('ready', () => void)`
-
-Fired when the WebSocket connection to the Gateway is established and identified.
-
-#### `client.on('joinRequest', (payload) => void)`
-
-Fired when a user submits a join request (`GUILD_JOIN_REQUEST_CREATE`).
-
-**`payload`**
-
-| Field | Type | Description |
+| Event | Arguments | When |
 |---|---|---|
-| `guild_id` | `string` | Guild (server) ID |
-| `status` | `"SUBMITTED"` | Always `SUBMITTED` for new requests |
-| `request` | `JoinRequest` | Full request object (see below) |
+| `ready` | `client` | Connected and identified. Fires once per `login()` |
+| `joinRequestCreate` | `JoinRequest` | A user submitted a join request |
+| `joinRequestUpdate` | `JoinRequest` | A join request changed (approved, rejected, resubmitted, ...) |
+| `joinRequestDelete` | `{ id, guildId, userId }` | A join request was withdrawn or removed |
+| `disconnect` | `code, reason, willReconnect` | The Gateway connection closed |
+| `resumed` | none | The connection came back and missed events were replayed |
+| `raw` | `event, data` | Every Gateway dispatch, unparsed |
+| `debug` | `message` | Connection details, useful for troubleshooting |
+| `error` | `Error` | Connection errors, and rejected promises from async listeners |
 
-#### `client.on('disconnect', (code, reason) => void)`
+The Gateway connection sends heartbeats, resumes the session after a drop instead of logging in again, and waits longer between each failed reconnect (up to 60 seconds). It stops for good on close codes that reconnecting cannot fix, such as 4004 for an invalid token.
 
-Fired when the WebSocket disconnects.
+### `client.joinRequests`
 
-#### `client.on('error', (error) => void)`
-
-Fired on WebSocket or connection errors.
-
-***
-
-### Methods
-
-#### `client.connect()`
-
-Connect to the Discord Gateway and start listening for events.
-
-#### `client.destroy()`
-
-Disconnect from the Gateway and clean up all resources.
-
-#### `client.approve(guildId, userId)`
-
-Approve a user's join request.
+| Method | Returns | Description |
+|---|---|---|
+| `fetch(guildId, options?)` | `JoinRequest[]` | Join requests. Options: `status`, `limit` (1–100), `before`, `after` |
+| `fetchForm(guildId)` | `VerificationForm` | The server's join-request form |
+| `approve(guildId, userId)` | `JoinRequest` | Approves a user's request |
+| `reject(guildId, userId, reason?)` | `JoinRequest` | Rejects a user's request. `reason` is shown to the applicant (max 160 characters) |
 
 ```ts
-await client.approve('GUILD_ID', 'USER_ID');
+const pending = await client.joinRequests.fetch('GUILD_ID', { status: 'SUBMITTED' });
+const form = await client.joinRequests.fetchForm('GUILD_ID');
+console.log(form.fields.map((field) => field.label));
 ```
 
-#### `client.reject(guildId, userId, reason?)`
+## Structures
 
-Reject a user's join request. `reason` is optional and must be ≤ 160 characters.
-
-```ts
-await client.reject('GUILD_ID', 'USER_ID', 'Does not meet requirements.');
-```
-
-#### `client.getJoinRequests(guildId, options?)`
-
-Fetch a list of join requests for a guild.
-
-```ts
-const { guild_join_requests } = await client.getJoinRequests('GUILD_ID', {
-  status: 'SUBMITTED', // 'SUBMITTED' | 'APPROVED' | 'REJECTED'
-  limit: 100,          // 1–100, default 100
-  before: 'SNOWFLAKE', // pagination
-  after: 'SNOWFLAKE',  // pagination
-});
-```
-
-#### `client.getMemberVerification(guildId)`
-
-Fetch the join-request form questions for a guild.
-
-```ts
-const form = await client.getMemberVerification('GUILD_ID');
-console.log(form.form_fields);
-```
-
-***
-
-## Types
+Every structure keeps Discord's data as `raw`, and `toJSON()` returns it.
 
 ### `JoinRequest`
 
-| Field | Type | Description |
+| Property | Type | Description |
 |---|---|---|
 | `id` | `string` | Request ID |
-| `user_id` | `string` | Applicant's user ID |
-| `guild_id` | `string` | Guild ID |
-| `created_at` | `string` | ISO 8601 timestamp |
-| `status` | `JoinRequestStatus` | `SUBMITTED` / `APPROVED` / `REJECTED` |
-| `rejection_reason` | `string?` | Rejection reason if rejected |
-| `form_responses` | `FormResponse[]` | Applicant's answers to the form |
-| `actioned_by_user` | `unknown?` | Who approved/rejected |
-| `actioned_at` | `string?` | When actioned |
+| `guildId` | `string` | Server ID |
+| `userId` | `string` | Applicant's user ID |
+| `user` | `User \| null` | Applicant, when Discord includes it |
+| `status` | `JoinRequestStatus` | `STARTED` / `SUBMITTED` / `APPROVED` / `REJECTED` |
+| `pending` | `boolean` | `status` is `SUBMITTED` |
+| `createdAt` | `Date` | When the request was created |
+| `actionedAt` | `Date \| null` | When it was approved or rejected |
+| `actionedBy` | `User \| null` | Who approved or rejected it |
+| `rejectionReason` | `string \| null` | Reason given on rejection |
+| `responses` | `FormResponse[]` | Answers to the form |
 
-### `FormResponse`
+Methods: `approve()`, `reject(reason?)`.
 
-| Field | Type | Description |
+### `FormResponse` / `FormField`
+
+`FormField` is a question of the form and `FormResponse` adds the applicant's answer.
+
+| Property | Type | Description |
 |---|---|---|
-| `field_type` | `FormFieldType` | `TERMS` / `TEXT_INPUT` / `PARAGRAPH` / `MULTIPLE_CHOICE` |
-| `label` | `string` | Question text |
-| `response` | `string?` | Text answer |
-| `values` | `string[]?` | Selected choices (for `MULTIPLE_CHOICE`) |
-| `required` | `boolean` | Whether the field was required |
+| `type` | `FormFieldType` | `TERMS` / `TEXT_INPUT` / `PARAGRAPH` / `MULTIPLE_CHOICE` |
+| `label` | `string` | Question |
+| `required` | `boolean` | Whether an answer is required |
+| `description` | `string \| null` | Question description |
+| `placeholder` | `string \| null` | Placeholder text |
+| `choices` | `string[]` | Options of a `MULTIPLE_CHOICE` question |
+| `answer` | `string \| null` | `FormResponse` only. The typed text, or the chosen option for `MULTIPLE_CHOICE`. `null` for `TERMS` and unanswered questions |
 
-### `MemberVerification`
+### `User`
 
-| Field | Type | Description |
-|---|---|---|
-| `version` | `string` | Form version timestamp |
-| `form_fields` | `FormField[]` | Array of question definitions |
-| `description` | `string?` | Server description shown on the form |
+`id`, `username`, `globalName`, `avatar`, `bot`, `displayName` (global name or username), `avatarURL(size?)`. In a template string it becomes a mention (`<@id>`).
 
-### `FormField`
+### `VerificationForm`
 
-| Field | Type | Description |
-|---|---|---|
-| `field_type` | `FormFieldType` | Question type |
-| `label` | `string` | Question title |
-| `choices` | `string[]?` | Available choices (for `MULTIPLE_CHOICE`) |
-| `required` | `boolean` | Whether the field is required |
-| `description` | `string?` | Question description |
-| `placeholder` | `string?` | Placeholder text |
+`guildId`, `version`, `description`, `fields` (`FormField[]`).
 
-***
+### Constants
+
+`JoinRequestStatus` and `FormFieldType` hold the string values, e.g. `JoinRequestStatus.Submitted === 'SUBMITTED'`.
 
 ## Error Handling
 
+| Error | When |
+|---|---|
+| `DiscordAPIError` | Discord returned a non-2xx status. Has `status`, `code` (Discord's JSON error code), `method`, `path`, `body` |
+| `RateLimitError` | Still rate limited (429) after the retries. Extends `DiscordAPIError` and adds `retryAfter` (seconds) and `global` |
+| `GatewayError` | The Gateway closed with a code reconnecting cannot fix. `login()` rejects with it before `ready`; after `ready` it is emitted as `error`. Has `closeCode` |
+| `RangeError` | `reject()` was given a reason longer than 160 characters. Nothing is sent |
+
 ```ts
+import { DiscordAPIError, DiscordErrorCode } from 'discord-join-requests';
+
 try {
-  await client.approve(guildId, userId);
-} catch (err) {
-  // err.message describes the cause:
-  // "401 Unauthorized: Invalid or missing token."
-  // "403 Forbidden: Missing KICK_MEMBERS permission in this guild."
-  // "429 Too Many Requests: Rate limited. Retry after 1s."
-  // "Unknown Guild Member Verification Form: join requests are not enabled on this server."
+  await client.joinRequests.fetch('GUILD_ID');
+} catch (error) {
+  if (error instanceof DiscordAPIError) {
+    if (error.code === DiscordErrorCode.UnknownGuildMemberVerificationForm) {
+      // join requests are not enabled on this server
+    } else if (error.status === 403) {
+      // the account lacks Kick Members in this server
+    }
+  }
 }
 ```
 
-| Code | Meaning |
+| Status / code | Meaning |
 |---|---|
 | `401` | Invalid or missing user token |
-| `403` | Missing `KICK_MEMBERS` permission in the guild |
+| `403` | Missing Kick Members permission in the server |
 | `429` | Rate limited |
-| `10068` | Join requests not enabled on this server |
+| `10068` | Join requests are not enabled on this server |
+
+## Low-level REST
+
+`client.rest` (or `new DiscordRestClient({ token })`) returns Discord's raw snake\_case data and can call any endpoint:
+
+```ts
+const { guild_join_requests } = await client.rest.getJoinRequests('GUILD_ID', { status: 'SUBMITTED' });
+const me = await client.rest.request('GET', '/users/@me');
+```
+
+## Upgrading from 0.0.x
+
+| 0.0.x | 0.1.0 |
+|---|---|
+| `new JoinRequestsClient({ token })` + `connect()` | `new JoinRequestsClient()` + `await login(token)` |
+| `subscribeGuild()` inside `ready` | `guilds` option or `subscribe()`, re-sent after reconnects |
+| `joinRequest` event with `{ guild_id, status, request }` | `joinRequestCreate` event with a `JoinRequest` |
+| `dispatch` event | `raw` event |
+| `client.approve(guildId, userId)` | `request.approve()` or `client.joinRequests.approve(guildId, userId)` |
+| `client.reject(guildId, userId, reason)` | `request.reject(reason)` or `client.joinRequests.reject(...)` |
+| `client.getJoinRequests()` | `client.joinRequests.fetch()` (returns `JoinRequest[]`) |
+| `client.getMemberVerification()` | `client.joinRequests.fetchForm()` |
+| `request.form_responses[i].response` (index for choices) | `request.responses[i].answer` (resolved text) |
+| `rest.getUser()`, `rest.sendMessage()` | Removed; use `rest.request()` |
+| Errors were plain `Error` | `DiscordAPIError`, `RateLimitError`, `GatewayError` |
 
 ## License
 

@@ -103,13 +103,10 @@ Each `app/requests/{REQUEST_ID}.json` looks like:
 ```json
 {
   "raw": {
+    "id": "...",
     "guild_id": "...",
-    "status": "SUBMITTED",
-    "request": {
-      "id": "...",
-      "user_id": "...",
-      "form_responses": [ ... ]
-    }
+    "user_id": "...",
+    "form_responses": [ ... ]
   },
   "applicant": {
     "id": "...",
@@ -127,7 +124,7 @@ Each `app/requests/{REQUEST_ID}.json` looks like:
 
 - Selfbots violate Discord's Terms of Service — use at your own risk.
 - State is persisted across restarts by scanning the JSON files at startup.
-- If the notification message is deleted, the y/n reply flow stops working for that request. Fall back to calling `client.approve()` / `client.reject()` manually.
+- If the notification message is deleted, the y/n reply flow stops working for that request. Fall back to calling `client.joinRequests.approve()` / `client.joinRequests.reject()` manually.
 - The sample opens two gateway connections (one per library). Discord allows multiple simultaneous sessions per user.
 
 :::
@@ -215,13 +212,10 @@ app/
 ```json
 {
   "raw": {
+    "id": "...",
     "guild_id": "...",
-    "status": "SUBMITTED",
-    "request": {
-      "id": "...",
-      "user_id": "...",
-      "form_responses": [ ... ]
-    }
+    "user_id": "...",
+    "form_responses": [ ... ]
   },
   "applicant": {
     "id": "...",
@@ -239,7 +233,7 @@ app/
 
 - セルフボットはDiscordの利用規約に抵触します。自己責任でご利用ください。
 - 再起動時はJSONファイルを読み込んで状態を復元します。
-- 通知メッセージが削除されると、その申請は y/n リプライでは操作できなくなります（その場合は `client.approve()` / `client.reject()` を手動で呼んでください）。
+- 通知メッセージが削除されると、その申請は y/n リプライでは操作できなくなります(その場合は `client.joinRequests.approve()` / `client.joinRequests.reject()` を手動で呼んでください)。
 - サンプルはライブラリごとに1本ずつ、合計2本のGateway接続を開きます。Discordは同一ユーザーの複数同時セッションを許容しています。
 
 :::

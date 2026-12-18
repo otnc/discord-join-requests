@@ -1,138 +1,232 @@
 import { EventEmitter } from 'node:events';
-import { DiscordGateway } from './gateway.js';
+import type { GatewayError } from './errors.js';
+import { DiscordGateway, type GatewayReadyData } from './gateway.js';
+import { JoinRequestManager } from './managers/JoinRequestManager.js';
 import { DiscordRestClient } from './rest.js';
-import {
-  ClientOptions,
-  GatewayJoinRequestCreatePayload,
-  GetRequestsOptions,
-  JoinRequest,
-  JoinRequestsResponse,
-  MemberVerification,
+import { JoinRequest } from './structures/JoinRequest.js';
+import { User } from './structures/User.js';
+import type {
+  DiscordApiVersion,
+  GatewayJoinRequestDeletePayload,
+  GatewayJoinRequestPayload,
 } from './types.js';
 
-export interface JoinRequestsClientEvents {
-  joinRequest: [payload: GatewayJoinRequestCreatePayload];
-  joinRequestUpdate: [payload: GatewayJoinRequestCreatePayload];
-  joinRequestDelete: [payload: GatewayJoinRequestCreatePayload];
-  dispatch: [event: string, data: unknown];
-  ready: [];
-  disconnect: [code: number, reason: string];
+export interface ClientOptions {
+  /**
+   * Servers to subscribe to. The client subscribes after every (re)connect,
+   * so join-request events keep arriving after a dropped connection.
+   */
+  guilds?: string[];
+  /**
+   * REST API version used for `https://discord.com/api/v{n}` (default: 9).
+   * v10 is untested with user tokens; opt in at your own risk.
+   */
+  apiVersion?: DiscordApiVersion;
+  /**
+   * Gateway version used for `wss://gateway.discord.gg/?v={n}` (default: 9).
+   * Set independently of `apiVersion` so a failure can be isolated to REST or Gateway.
+   */
+  gatewayVersion?: DiscordApiVersion;
+  /** Retries for REST 429 and 5xx responses (default: 3). */
+  restRetries?: number;
+}
+
+/** Identifies a join request that was withdrawn or removed. */
+export interface DeletedJoinRequest {
+  id: string;
+  guildId: string;
+  userId: string;
+}
+
+export interface ClientEvents {
+  /** Connected and identified. Fires once per `login()`, not on resume. */
+  ready: [client: JoinRequestsClient];
+  /** A user submitted a join request. */
+  joinRequestCreate: [request: JoinRequest];
+  /** A join request changed, e.g. it was approved, rejected or resubmitted. */
+  joinRequestUpdate: [request: JoinRequest];
+  joinRequestDelete: [request: DeletedJoinRequest];
+  /** Every Gateway dispatch, unparsed. */
+  raw: [event: string, data: unknown];
+  /** The Gateway connection closed. `willReconnect` is false after a fatal close code. */
+  disconnect: [code: number, reason: string, willReconnect: boolean];
+  /** The connection came back and missed events were replayed. */
+  resumed: [];
+  debug: [message: string];
   error: [error: Error];
 }
 
-export declare interface JoinRequestsClient {
-  on<K extends keyof JoinRequestsClientEvents>(
-    event: K,
-    listener: (...args: JoinRequestsClientEvents[K]) => void,
-  ): this;
-  once<K extends keyof JoinRequestsClientEvents>(
-    event: K,
-    listener: (...args: JoinRequestsClientEvents[K]) => void,
-  ): this;
-  off<K extends keyof JoinRequestsClientEvents>(
-    event: K,
-    listener: (...args: JoinRequestsClientEvents[K]) => void,
-  ): this;
-  emit<K extends keyof JoinRequestsClientEvents>(
-    event: K,
-    ...args: JoinRequestsClientEvents[K]
-  ): boolean;
-}
-
 /**
- * Main client for managing Discord server join requests.
+ * Watches and manages a server's join requests with a user account.
  *
  * @example
  * ```ts
- * const client = new JoinRequestsClient({ token: process.env.TOKEN! });
+ * const client = new JoinRequestsClient({ guilds: ['GUILD_ID'] });
  *
- * client.on('ready', () => console.log('Connected to Discord gateway'));
- * client.on('joinRequest', async ({ guild_id, request }) => {
- *   await client.approve(guild_id, request.user_id);
+ * client.on('joinRequestCreate', async (request) => {
+ *   console.log(`${request.user?.displayName} applied`);
+ *   await request.approve();
  * });
  *
- * client.connect();
+ * await client.login(process.env.DISCORD_TOKEN);
  * ```
  */
-export class JoinRequestsClient extends EventEmitter {
-  private readonly gateway: DiscordGateway;
+export class JoinRequestsClient extends EventEmitter<ClientEvents> {
   readonly rest: DiscordRestClient;
+  readonly joinRequests: JoinRequestManager;
+  /** The logged-in account. `null` until `ready`. */
+  user: User | null = null;
+  readyAt: Date | null = null;
+  private readonly gateway: DiscordGateway;
+  private readonly subscriptions = new Map<string, string | undefined>();
 
-  constructor(options: ClientOptions) {
-    super();
-
-    this.rest = new DiscordRestClient(options.token, {
+  constructor(options: ClientOptions = {}) {
+    // A rejected async listener (e.g. a failed `await request.approve()`) becomes an 'error' event.
+    super({ captureRejections: true });
+    this.rest = new DiscordRestClient({
       apiVersion: options.apiVersion,
+      retries: options.restRetries,
     });
-    this.gateway = new DiscordGateway(options.token, {
+    this.gateway = new DiscordGateway({
       gatewayVersion: options.gatewayVersion,
     });
+    this.joinRequests = new JoinRequestManager(this);
+    for (const guildId of options.guilds ?? []) {
+      this.subscriptions.set(guildId, undefined);
+    }
 
-    this.gateway.on('GUILD_JOIN_REQUEST_CREATE', (payload) => {
-      this.emit('joinRequest', payload);
+    this.gateway.on('ready', (data) => this.handleReady(data));
+    this.gateway.on('resumed', () => {
+      this.resubscribe();
+      this.emit('resumed');
     });
-
-    this.gateway.on('GUILD_JOIN_REQUEST_UPDATE', (payload) => {
-      this.emit('joinRequestUpdate', payload);
-    });
-
-    this.gateway.on('GUILD_JOIN_REQUEST_DELETE', (payload) => {
-      this.emit('joinRequestDelete', payload);
-    });
-
-    this.gateway.on('dispatch', (event, data) => {
-      this.emit('dispatch', event, data);
-    });
-
-    this.gateway.on('ready', () => {
-      this.emit('ready');
-    });
-
-    this.gateway.on('disconnect', (code, reason) => {
-      this.emit('disconnect', code, reason);
-    });
-
-    this.gateway.on('error', (err) => {
-      this.emit('error', err);
-    });
+    this.gateway.on('dispatch', (event, data) =>
+      this.handleDispatch(event, data),
+    );
+    this.gateway.on('close', (code, reason, willReconnect) =>
+      this.emit('disconnect', code, reason, willReconnect),
+    );
+    this.gateway.on('fatal', (error) => this.handleFatal(error));
+    this.gateway.on('debug', (message) => this.emit('debug', message));
+    this.gateway.on('error', (error) => this.emit('error', error));
   }
 
-  connect(): void {
-    this.gateway.connect();
-  }
-
-  destroy(): void {
-    this.gateway.destroy();
+  isReady() {
+    return this.readyAt !== null;
   }
 
   /**
-   * Subscribe to a guild to receive guild-specific events (e.g. GUILD_JOIN_REQUEST_CREATE).
-   * Must be called after the 'ready' event.
+   * Sets the token for REST and connects to the Gateway.
+   * Resolves with the token once `ready` fires.
+   *
+   * @param token User token (not a bot token). Defaults to `process.env.DISCORD_TOKEN`.
+   * @throws when no token is given, or with a {@link GatewayError} when
+   * Discord refuses the connection (e.g. close code 4004 for an invalid token).
    */
-  subscribeGuild(guildId: string, channelId?: string): void {
-    this.gateway.subscribeGuild(guildId, channelId);
+  async login(token = process.env.DISCORD_TOKEN) {
+    if (!token) {
+      throw new Error(
+        'No token provided. Pass it to login() or set DISCORD_TOKEN.',
+      );
+    }
+    this.rest.setToken(token);
+    const ready = new Promise<void>((resolve, reject) => {
+      const onReady = () => {
+        this.gateway.off('fatal', onFatal);
+        resolve();
+      };
+      const onFatal = (error: GatewayError) => {
+        this.off('ready', onReady);
+        reject(error);
+      };
+      this.once('ready', onReady);
+      this.gateway.once('fatal', onFatal);
+    });
+    this.gateway.connect(token);
+    await ready;
+    return token;
   }
 
-  getMemberVerification(guildId: string): Promise<MemberVerification> {
-    return this.rest.getMemberVerification(guildId);
+  /** Closes the Gateway connection. REST calls keep working. */
+  destroy(): void {
+    this.gateway.destroy();
+    this.readyAt = null;
   }
 
-  getJoinRequests(
-    guildId: string,
-    options?: GetRequestsOptions,
-  ): Promise<JoinRequestsResponse> {
-    return this.rest.getJoinRequests(guildId, options);
+  /**
+   * Subscribes to a server's events, now if connected and again after every reconnect.
+   * Servers in the `guilds` option are subscribed automatically.
+   *
+   * @param channelId A text channel in the server. Some servers only send
+   * events after the client has "opened" a channel there.
+   */
+  subscribe(guildId: string, channelId?: string): void {
+    this.subscriptions.set(guildId, channelId);
+    if (this.isReady()) this.gateway.subscribeGuild(guildId, channelId);
   }
 
-  approve(guildId: string, userId: string): Promise<JoinRequest> {
-    return this.rest.approve(guildId, userId);
+  private handleReady(data: GatewayReadyData): void {
+    this.resubscribe();
+    // READY also follows a reconnect that could not resume; `ready` fires only the first time.
+    if (this.readyAt !== null) return;
+    this.user = new User(data.user);
+    this.readyAt = new Date();
+    this.emit('ready', this);
   }
 
-  reject(
-    guildId: string,
-    userId: string,
-    reason?: string,
-  ): Promise<JoinRequest> {
-    return this.rest.reject(guildId, userId, reason);
+  private handleFatal(error: GatewayError): void {
+    const wasReady = this.isReady();
+    this.readyAt = null;
+    // Before ready, login() rejects with this error instead.
+    if (wasReady) this.emit('error', error);
+  }
+
+  private resubscribe(): void {
+    for (const [guildId, channelId] of this.subscriptions) {
+      this.gateway.subscribeGuild(guildId, channelId);
+    }
+  }
+
+  private handleDispatch(event: string, data: unknown): void {
+    this.emit('raw', event, data);
+    switch (event) {
+      case 'GUILD_JOIN_REQUEST_CREATE':
+      case 'GUILD_JOIN_REQUEST_UPDATE': {
+        const request = this.parseJoinRequest(
+          event,
+          data as GatewayJoinRequestPayload,
+        );
+        if (!request) return;
+        this.emit(
+          event === 'GUILD_JOIN_REQUEST_CREATE'
+            ? 'joinRequestCreate'
+            : 'joinRequestUpdate',
+          request,
+        );
+        break;
+      }
+      case 'GUILD_JOIN_REQUEST_DELETE': {
+        const payload = data as GatewayJoinRequestDeletePayload;
+        this.emit('joinRequestDelete', {
+          id: payload.id,
+          guildId: payload.guild_id,
+          userId: payload.user_id,
+        });
+        break;
+      }
+    }
+  }
+
+  private parseJoinRequest(event: string, payload: GatewayJoinRequestPayload) {
+    try {
+      return new JoinRequest(this, payload.request, payload.status);
+    } catch (error) {
+      // A malformed payload must not throw out of the socket's message handler.
+      this.emit(
+        'error',
+        new Error(`Failed to parse ${event}`, { cause: error }),
+      );
+      return null;
+    }
   }
 }

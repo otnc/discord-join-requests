@@ -1,27 +1,43 @@
 export { JoinRequestsClient } from './client.js';
-export type { JoinRequestsClientEvents } from './client.js';
-export { DiscordRestClient } from './rest.js';
-export type { RestClientOptions, RestRequestOptions } from './rest.js';
-export { DiscordGateway } from './gateway.js';
-export type { GatewayEvents, GatewayOptions } from './gateway.js';
 export type {
-  ApplicationStatus,
-  DiscordApiVersion,
-  ApproveRejectOptions,
   ClientEvents,
   ClientOptions,
-  DiscordMessage,
-  DiscordUser,
-  GuildMember,
-  FormField,
+  DeletedJoinRequest,
+} from './client.js';
+export { JoinRequestManager } from './managers/JoinRequestManager.js';
+export { JoinRequest } from './structures/JoinRequest.js';
+export { FormField } from './structures/FormField.js';
+export { FormResponse } from './structures/FormResponse.js';
+export { VerificationForm } from './structures/VerificationForm.js';
+export { User } from './structures/User.js';
+export { DiscordRestClient } from './rest.js';
+export type {
+  JoinRequestListQuery,
+  RequestOptions,
+  RestOptions,
+} from './rest.js';
+export { DiscordGateway } from './gateway.js';
+export type {
+  GatewayEvents,
+  GatewayOptions,
+  GatewayReadyData,
+} from './gateway.js';
+export { DiscordAPIError, GatewayError, RateLimitError } from './errors.js';
+export {
+  DiscordErrorCode,
   FormFieldType,
-  FormResponse,
-  GatewayJoinRequestCreatePayload,
-  GetRequestsOptions,
-  JoinRequest,
-  JoinRequestsResponse,
   JoinRequestStatus,
-  MemberVerification,
-  MessageReference,
-  SendMessageOptions,
+  MAX_REJECTION_REASON_LENGTH,
+} from './constants.js';
+export type {
+  APIActionJoinRequestBody,
+  APIFormField,
+  APIFormResponse,
+  APIJoinRequest,
+  APIJoinRequestList,
+  APIMemberVerification,
+  APIUser,
+  DiscordApiVersion,
+  GatewayJoinRequestDeletePayload,
+  GatewayJoinRequestPayload,
 } from './types.js';
