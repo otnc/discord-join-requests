@@ -52,18 +52,18 @@
     "docs:verify": "kiritan verify"
   },
   "dependencies": {
-    "undici": "^8.1.0",
-    "ws": "^8.20.0"
+    "undici": "^8.14.1",
+    "ws": "^8.23.3"
   },
   "devDependencies": {
-    "@types/node": "^22.19.17",
-    "@types/ws": "^8.18.1",
+    "@types/node": "^22.20.8",
+    "@types/ws": "^8.18.2",
     "discord.js-selfbot-v13": "^3.7.1",
-    "discord.js-selfbot-youtsuho-v13": "^3.7.2",
+    "discord.js-selfbot-youtsuho-v13": "^3.7.8",
     "kiritan": "^0.7.1",
-    "prettier": "^3.8.3",
-    "tsdown": "^0.21.8",
-    "typescript": "^6.0.2"
+    "prettier": "^3.10.3",
+    "tsdown": "^0.23.10",
+    "typescript": "^7.1.2"
   },
   "engines": {
     "node": ">=22.19.0"

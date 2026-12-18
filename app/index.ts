@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { Client, type TextBasedChannel } from 'discord.js-selfbot-youtsuho-v13';
+import { Client } from 'discord.js-selfbot-youtsuho-v13';
 import {
   FormResponse,
   GatewayJoinRequestCreatePayload,
@@ -227,7 +227,7 @@ async function main(): Promise<void> {
         throw new Error(`Channel ${CHANNEL_ID} is not text-based or not accessible.`);
       }
 
-      const notif = await (channel as TextBasedChannel).send({
+      const notif = await channel.send({
         content: formatRequestMessage(request, stored.applicant),
         allowedMentions: { parse: [] },
       });
