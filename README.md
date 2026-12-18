@@ -58,6 +58,8 @@ const { JoinRequestsClient } = require('discord-join-requests');
 | `apiVersion` | `9 \| 10` | REST API version (default: `9`) |
 | `gatewayVersion` | `9 \| 10` | Gateway version (default: `9`) |
 | `restRetries` | `number` | Retries for REST 429 and 5xx responses (default: `3`) |
+| `properties` | `Partial<ClientProperties>` | Client description sent to Discord, merged over the defaults. See [Client identity](#client-identity) |
+| `lookupClientInfo` | `boolean` | Look up the current Discord build number and Chrome version (default: `true`) |
 
 The official Discord client uses v9 for both REST and Gateway, so v9 stays the default. v10 has not been tested with user tokens yet. The two version options are separate so you can switch only REST or only Gateway and tell which one fails.
 
@@ -69,6 +71,7 @@ The official Discord client uses v9 for both REST and Gateway, so v9 stays the d
 | `destroy()` | Closes the Gateway connection. REST calls keep working |
 | `subscribe(guildId, channelId?)` | Subscribes to a server's events now and after every reconnect. Pass a text channel ID if events do not arrive without one |
 | `isReady()` | Whether `ready` has fired and the client has not been destroyed |
+| `handleDispatch(event, data)` | Feeds a dispatch from a Gateway connection you already have. See [Using an existing connection](#using-an-existing-connection) |
 
 `client.user` is the logged-in account and `client.readyAt` the time `ready` fired.
 
@@ -102,6 +105,37 @@ const pending = await client.joinRequests.fetch('GUILD_ID', { status: 'SUBMITTED
 const form = await client.joinRequests.fetchForm('GUILD_ID');
 console.log(form.fields.map((field) => field.label));
 ```
+
+## Client identity
+
+REST requests (`User-Agent` and `X-Super-Properties`), the Gateway handshake (`User-Agent`) and IDENTIFY (`properties`) all describe the same client: Chrome on Windows with the Discord web client's build number. Before the first request, the client looks up the current build number from discord.com/login and the current stable Chrome version from Google's version history API, and refreshes them every 30 minutes. If a lookup fails it uses bundled values (`FALLBACK_CLIENT_BUILD_NUMBER`, `FALLBACK_CHROME_MAJOR_VERSION`), which go out of date, and reports it through the `debug` event. Set `lookupClientInfo: false` to make no lookup requests.
+
+Fields in `properties` are merged over the defaults and are never looked up. If another client uses the same token, pass the values it sends so the account is not seen as two different clients at once:
+
+```ts
+const client = new JoinRequestsClient({
+  properties: {
+    browser: 'Discord Client',
+    client_build_number: 455964,
+    browser_user_agent: 'Mozilla/5.0 ...',
+  },
+});
+```
+
+## Using an existing connection
+
+If your app already has a Gateway connection for the account (for example a selfbot library), do not call `login()`; that opens a second session. Pass the existing connection's dispatches to `handleDispatch()` and set the token for REST only:
+
+```ts
+const client = new JoinRequestsClient({ properties: selfbot.options.ws.properties });
+client.rest.setToken(token);
+selfbot.on('raw', (packet) => {
+  if (packet.t) client.handleDispatch(packet.t, packet.d);
+});
+client.on('joinRequestCreate', (request) => request.approve());
+```
+
+The other connection has to subscribe to the server (Gateway opcode 14) for join-request events to arrive; `client.subscribe()` only works with `login()`. The [sample app](app/) does this with `discord.js-selfbot-youtsuho-v13`.
 
 ## Structures
 

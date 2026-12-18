@@ -58,6 +58,8 @@ const { JoinRequestsClient } = require('discord-join-requests');
 | `apiVersion` | `9 \| 10` | REST APIのバージョン(既定値: `9`) |
 | `gatewayVersion` | `9 \| 10` | Gatewayのバージョン(既定値: `9`) |
 | `restRetries` | `number` | RESTで429と5xxが返ったときのリトライ回数(既定値: `3`) |
+| `properties` | `Partial<ClientProperties>` | Discordに送るクライアント情報。既定値に上書きする。[クライアント情報](#クライアント情報)を参照 |
+| `lookupClientInfo` | `boolean` | Discordの最新のbuild numberとChromeのバージョンを取得するかどうか(既定値: `true`) |
 
 公式のDiscordクライアントはRESTとGatewayの両方でv9を使っているため、既定値はv9のままにしています。ユーザートークンでのv10の動作はまだ検証していません。RESTとGatewayを別々に切り替えられるので、失敗したときにどちらが原因かを切り分けられます。
 
@@ -69,6 +71,7 @@ const { JoinRequestsClient } = require('discord-join-requests');
 | `destroy()` | Gatewayから切断する。RESTはそのまま使える |
 | `subscribe(guildId, channelId?)` | サーバーのイベントを購読する。再接続したときも購読し直す。チャンネルを指定しないとイベントが届かない場合はテキストチャンネルのIDを渡す |
 | `isReady()` | `ready` が発火していて、`destroy()` されていないかどうか |
+| `handleDispatch(event, data)` | すでにあるGateway接続のイベントを渡す。[既存の接続を使う](#既存の接続を使う)を参照 |
 
 `client.user` はログインしているアカウント、`client.readyAt` は `ready` が発火した日時です。
 
@@ -102,6 +105,37 @@ const pending = await client.joinRequests.fetch('GUILD_ID', { status: 'SUBMITTED
 const form = await client.joinRequests.fetchForm('GUILD_ID');
 console.log(form.fields.map((field) => field.label));
 ```
+
+## クライアント情報
+
+RESTのリクエスト(`User-Agent` と `X-Super-Properties`)、Gatewayへの接続(`User-Agent`)、IDENTIFY(`properties`)は、どれも同じクライアントを名乗ります。Windows上のChromeで、DiscordのWebクライアントのbuild numberを使います。最初のリクエストの前に、discord.com/loginから最新のbuild numberを、GoogleのバージョンAPIから最新の安定版Chromeのバージョンを取得し、30分ごとに取り直します。取得に失敗したときは同梱の値(`FALLBACK_CLIENT_BUILD_NUMBER`、`FALLBACK_CHROME_MAJOR_VERSION`)を使い、`debug` イベントで知らせます。同梱の値は時間がたつと古くなります。取得のリクエストを送りたくないときは `lookupClientInfo: false` にします。
+
+`properties` に書いた項目は既定値に上書きされ、取得もしません。同じトークンを別のクライアントでも使っているときは、そのクライアントが送っている値を渡してください。アカウントが同時に2種類のクライアントとして見えるのを避けられます。
+
+```ts
+const client = new JoinRequestsClient({
+  properties: {
+    browser: 'Discord Client',
+    client_build_number: 455964,
+    browser_user_agent: 'Mozilla/5.0 ...',
+  },
+});
+```
+
+## 既存の接続を使う
+
+アプリがすでにそのアカウントでGatewayに接続しているとき(selfbotライブラリなど)は `login()` を呼ばないでください。2つ目のセッションが開きます。代わりに既存の接続のイベントを `handleDispatch()` に渡し、トークンはRESTにだけ設定します。
+
+```ts
+const client = new JoinRequestsClient({ properties: selfbot.options.ws.properties });
+client.rest.setToken(token);
+selfbot.on('raw', (packet) => {
+  if (packet.t) client.handleDispatch(packet.t, packet.d);
+});
+client.on('joinRequestCreate', (request) => request.approve());
+```
+
+参加申請のイベントを受け取るには、既存の接続のほうでサーバーを購読(Gatewayのopcode 14)する必要があります。`client.subscribe()` は `login()` したときだけ動きます。[サンプルアプリ](app/)では `discord.js-selfbot-youtsuho-v13` で購読しています。
 
 ## 構造体
 
