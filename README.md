@@ -192,21 +192,11 @@ const { guild_join_requests } = await client.rest.getJoinRequests('GUILD_ID', { 
 const me = await client.rest.request('GET', '/users/@me');
 ```
 
-## Upgrading from 0.0.x
+## Migration guides
 
-| 0.0.x | 0.1.0 |
-|---|---|
-| `new JoinRequestsClient({ token })` + `connect()` | `new JoinRequestsClient()` + `await login(token)` |
-| `subscribeGuild()` inside `ready` | `guilds` option or `subscribe()`, re-sent after reconnects |
-| `joinRequest` event with `{ guild_id, status, request }` | `joinRequestCreate` event with a `JoinRequest` |
-| `dispatch` event | `raw` event |
-| `client.approve(guildId, userId)` | `request.approve()` or `client.joinRequests.approve(guildId, userId)` |
-| `client.reject(guildId, userId, reason)` | `request.reject(reason)` or `client.joinRequests.reject(...)` |
-| `client.getJoinRequests()` | `client.joinRequests.fetch()` (returns `JoinRequest[]`) |
-| `client.getMemberVerification()` | `client.joinRequests.fetchForm()` |
-| `request.form_responses[i].response` (index for choices) | `request.responses[i].answer` (resolved text) |
-| `rest.getUser()`, `rest.sendMessage()` | Removed; use `rest.request()` |
-| Errors were plain `Error` | `DiscordAPIError`, `RateLimitError`, `GatewayError` |
+Upgrading across breaking changes:
+
+- [0.0.x → 0.1.0](docs/migrations/v0.1.0.md)
 
 ## License
 
