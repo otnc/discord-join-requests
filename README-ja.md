@@ -192,21 +192,11 @@ const { guild_join_requests } = await client.rest.getJoinRequests('GUILD_ID', { 
 const me = await client.rest.request('GET', '/users/@me');
 ```
 
-## 0.0.xからの移行
+## 移行ガイド
 
-| 0.0.x | 0.1.0 |
-|---|---|
-| `new JoinRequestsClient({ token })` と `connect()` | `new JoinRequestsClient()` と `await login(token)` |
-| `ready` の中で `subscribeGuild()` | `guilds` オプションか `subscribe()`。再接続後も購読し直す |
-| `joinRequest` イベントで `{ guild_id, status, request }` | `joinRequestCreate` イベントで `JoinRequest` |
-| `dispatch` イベント | `raw` イベント |
-| `client.approve(guildId, userId)` | `request.approve()` か `client.joinRequests.approve(guildId, userId)` |
-| `client.reject(guildId, userId, reason)` | `request.reject(reason)` か `client.joinRequests.reject(...)` |
-| `client.getJoinRequests()` | `client.joinRequests.fetch()` (`JoinRequest[]` を返す) |
-| `client.getMemberVerification()` | `client.joinRequests.fetchForm()` |
-| `request.form_responses[i].response` (選択式はindex) | `request.responses[i].answer` (文字列に解決済み) |
-| `rest.getUser()`、`rest.sendMessage()` | 削除。`rest.request()` を使う |
-| エラーはただの `Error` | `DiscordAPIError`、`RateLimitError`、`GatewayError` |
+互換性のない変更があるバージョンへ上げるときは、次のガイドを見てください。
+
+- [0.0.x → 0.1.0](docs/migrations/v0.1.0-ja.md)
 
 ## ライセンス
 

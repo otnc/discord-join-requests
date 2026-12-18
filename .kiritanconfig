@@ -13,6 +13,15 @@ export default defineConfig({
       strategy: 'inline',
       naming: { outputs: { en: 'app/README.md', ja: 'app/README-ja.md' } },
     },
+    {
+      // One guide per release with breaking changes, named after the version it migrates to.
+      glob: 'base/docs/migrations/*.base.md',
+      strategy: 'inline',
+      naming: {
+        template: 'docs/migrations/{base}-{locale}.{ext}',
+        defaultTemplate: 'docs/migrations/{base}.{ext}',
+      },
+    },
   ],
   markdown: { alertBlankLineSpaces: 3 },
 });
